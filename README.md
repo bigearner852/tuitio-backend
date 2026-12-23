@@ -6,7 +6,7 @@
 
 [![CI](https://github.com/tetedu/tuitio-backend/actions/workflows/ci.yml/badge.svg)](https://github.com/tetedu/tuitio-backend/actions/workflows/ci.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
-[![Go Version](https://img.shields.io/badge/go-1.25-00add8)](go.mod)
+[![Go Version](https://img.shields.io/badge/go-1.26-00add8)](go.mod)
 
 **Live demo:** <https://tuitio-frontend.vercel.app> (Stellar testnet, Freighter wallet)
 

@@ -7,7 +7,7 @@ a share of the wave's reward pool.
 
 ## Setup
 
-Stack: Go 1.25 / Postgres (pgx v5).
+Stack: Go 1.26 / Postgres (pgx v5).
 
 ```bash
 go vet ./... && gofmt -l . && go test ./...
