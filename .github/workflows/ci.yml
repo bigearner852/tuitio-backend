@@ -47,6 +47,30 @@ jobs:
         with:
           version: latest
 
+  benchmark:
+    name: Benchmark regression
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.25"
+          cache: true
+      - name: Cache embedded Postgres binaries
+        uses: actions/cache@v4
+        with:
+          path: ~/.embedded-postgres-go
+          key: ${{ runner.os }}-embedded-postgres-17.5.0
+      - name: Install benchstat
+        run: go install golang.org/x/perf/cmd/benchstat@latest
+      - name: Run benchmarks
+        run: go test ./internal/indexer ./internal/store -run '^$' -bench '^(BenchmarkDecodeGrantCreated|BenchmarkEncodeGrantCursor|BenchmarkEncodeInstitutionCursor|BenchmarkGrantsPageFilteredBySponsor)$' -benchmem -count=10 > candidate-benchmarks.txt
+      - name: Compare against baseline
+        run: "$(go env GOPATH)/bin/benchstat" -ignore cpu -format csv benchmarks/baseline.txt candidate-benchmarks.txt > benchstat.csv
+      - name: Fail on significant latency regressions above 10%
+        run: python3 .github/scripts/check-benchmarks.py benchstat.csv
+
   docker:
     name: Docker build
     runs-on: ubuntu-latest

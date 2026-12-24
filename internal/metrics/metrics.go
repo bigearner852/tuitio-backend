@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/collectors"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
 
@@ -49,6 +50,13 @@ func init() {
 		httpInFlight,
 		httpRequestsTotal,
 		httpRequestDuration,
+		// Go runtime and process collectors: goroutine count, GC pause/heap
+		// stats, and process CPU/memory/fd usage. Without these a goroutine
+		// leak or GC pressure building up in production is invisible until it
+		// causes an outage; with them it shows up on the same /metrics scrape
+		// as the app's own gauges.
+		collectors.NewGoCollector(),
+		collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}),
 	)
 }
 

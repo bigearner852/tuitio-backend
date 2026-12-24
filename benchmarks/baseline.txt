@@ -1,0 +1,52 @@
+goos: linux
+goarch: amd64
+pkg: github.com/tetedu/tuitio-backend/internal/indexer
+cpu: INTEL(R) XEON(R) PLATINUM 8573C
+BenchmarkDecodeGrantCreated-2   	  246613	      4603 ns/op	    5392 B/op	      61 allocs/op
+BenchmarkDecodeGrantCreated-2   	  247240	      4856 ns/op	    5392 B/op	      61 allocs/op
+BenchmarkDecodeGrantCreated-2   	  228420	      4820 ns/op	    5392 B/op	      61 allocs/op
+BenchmarkDecodeGrantCreated-2   	  258520	      4665 ns/op	    5392 B/op	      61 allocs/op
+BenchmarkDecodeGrantCreated-2   	  252157	      4814 ns/op	    5391 B/op	      61 allocs/op
+BenchmarkDecodeGrantCreated-2   	  256846	      5077 ns/op	    5392 B/op	      61 allocs/op
+BenchmarkDecodeGrantCreated-2   	  260734	      4732 ns/op	    5391 B/op	      61 allocs/op
+BenchmarkDecodeGrantCreated-2   	  219339	      4639 ns/op	    5392 B/op	      61 allocs/op
+BenchmarkDecodeGrantCreated-2   	  254023	      5139 ns/op	    5392 B/op	      61 allocs/op
+BenchmarkDecodeGrantCreated-2   	  230940	      4752 ns/op	    5392 B/op	      61 allocs/op
+PASS
+ok  	github.com/tetedu/tuitio-backend/internal/indexer	14.487s
+goos: linux
+goarch: amd64
+pkg: github.com/tetedu/tuitio-backend/internal/store
+cpu: INTEL(R) XEON(R) PLATINUM 8573C
+BenchmarkGrantsPageFilteredBySponsor-2   	    4106	    274547 ns/op	   38172 B/op	     374 allocs/op
+BenchmarkGrantsPageFilteredBySponsor-2   	    4345	    273958 ns/op	   38173 B/op	     374 allocs/op
+BenchmarkGrantsPageFilteredBySponsor-2   	    3633	    280435 ns/op	   38172 B/op	     374 allocs/op
+BenchmarkGrantsPageFilteredBySponsor-2   	    4158	    296726 ns/op	   38172 B/op	     374 allocs/op
+BenchmarkGrantsPageFilteredBySponsor-2   	    3942	    269792 ns/op	   38173 B/op	     374 allocs/op
+BenchmarkGrantsPageFilteredBySponsor-2   	    4267	    277567 ns/op	   38172 B/op	     374 allocs/op
+BenchmarkGrantsPageFilteredBySponsor-2   	    3939	    263560 ns/op	   38173 B/op	     374 allocs/op
+BenchmarkGrantsPageFilteredBySponsor-2   	    4028	    288395 ns/op	   38172 B/op	     374 allocs/op
+BenchmarkGrantsPageFilteredBySponsor-2   	    4554	    264164 ns/op	   38173 B/op	     374 allocs/op
+BenchmarkGrantsPageFilteredBySponsor-2   	    3896	    270848 ns/op	   38172 B/op	     374 allocs/op
+BenchmarkEncodeGrantCursor-2             	23055102	        48.72 ns/op	      32 B/op	       2 allocs/op
+BenchmarkEncodeGrantCursor-2             	24560709	        48.74 ns/op	      32 B/op	       2 allocs/op
+BenchmarkEncodeGrantCursor-2             	24138927	        48.45 ns/op	      32 B/op	       2 allocs/op
+BenchmarkEncodeGrantCursor-2             	24428223	        48.36 ns/op	      32 B/op	       2 allocs/op
+BenchmarkEncodeGrantCursor-2             	24445657	        48.17 ns/op	      32 B/op	       2 allocs/op
+BenchmarkEncodeGrantCursor-2             	24977202	        47.99 ns/op	      32 B/op	       2 allocs/op
+BenchmarkEncodeGrantCursor-2             	24039068	        53.56 ns/op	      32 B/op	       2 allocs/op
+BenchmarkEncodeGrantCursor-2             	24624525	        48.51 ns/op	      32 B/op	       2 allocs/op
+BenchmarkEncodeGrantCursor-2             	24279630	        48.24 ns/op	      32 B/op	       2 allocs/op
+BenchmarkEncodeGrantCursor-2             	24554088	        54.69 ns/op	      32 B/op	       2 allocs/op
+BenchmarkEncodeInstitutionCursor-2       	 4306485	       284.5 ns/op	     296 B/op	       5 allocs/op
+BenchmarkEncodeInstitutionCursor-2       	 4392541	       285.3 ns/op	     296 B/op	       5 allocs/op
+BenchmarkEncodeInstitutionCursor-2       	 4335054	       277.5 ns/op	     296 B/op	       5 allocs/op
+BenchmarkEncodeInstitutionCursor-2       	 4322246	       293.1 ns/op	     296 B/op	       5 allocs/op
+BenchmarkEncodeInstitutionCursor-2       	 4340803	       276.3 ns/op	     296 B/op	       5 allocs/op
+BenchmarkEncodeInstitutionCursor-2       	 4303605	       429.4 ns/op	     296 B/op	       5 allocs/op
+BenchmarkEncodeInstitutionCursor-2       	 3850298	       348.7 ns/op	     296 B/op	       5 allocs/op
+BenchmarkEncodeInstitutionCursor-2       	 4376450	       317.9 ns/op	     296 B/op	       5 allocs/op
+BenchmarkEncodeInstitutionCursor-2       	 4071162	       284.4 ns/op	     296 B/op	       5 allocs/op
+BenchmarkEncodeInstitutionCursor-2       	 3995694	       321.7 ns/op	     296 B/op	       5 allocs/op
+PASS
+ok  	github.com/tetedu/tuitio-backend/internal/store	185.581s

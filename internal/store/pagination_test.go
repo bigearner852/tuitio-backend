@@ -83,3 +83,16 @@ func TestActivityCursorRoundTrip(t *testing.T) {
 		t.Error("expected error for malformed activity cursor")
 	}
 }
+
+func BenchmarkEncodeGrantCursor(b *testing.B) {
+	for i := 0; i < b.N; i++ {
+		_ = encodeCursorInt(123456789)
+	}
+}
+
+func BenchmarkEncodeInstitutionCursor(b *testing.B) {
+	institution := Institution{RegisteredAt: 1788878587, Address: "GBSHG7BPNWLUQFM26QXI3ZDCOFPG5SSG4THHQRCAXQSPLTDBT7DEQ7XO"}
+	for i := 0; i < b.N; i++ {
+		_ = encodeInstitutionCursor(institution)
+	}
+}

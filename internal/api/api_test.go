@@ -25,6 +25,7 @@ func TestRoutesAreWired(t *testing.T) {
 	paths := []string{
 		"/healthz", "/readyz", "/api/institutions", "/api/institutions/GTEST",
 		"/api/institutions/GTEST/stats",
+		"/api/institutions/GTEST/grants",
 		"/api/grants", "/api/grants/due", "/api/grants/0", "/api/grants/0/terms",
 		"/api/activity", "/api/activity/stream", "/api/stats",
 	}
@@ -34,6 +35,45 @@ func TestRoutesAreWired(t *testing.T) {
 		if pattern == "" {
 			t.Errorf("%s: no route registered", p)
 		}
+	}
+}
+
+// TestUnknownQueryParamRejected asserts a typo'd or unrecognized query
+// parameter fails loudly with 400 instead of being silently ignored.
+func TestUnknownQueryParamRejected(t *testing.T) {
+	srv := &Server{store: nil}
+	mux := srv.routesMux()
+
+	paths := []string{
+		"/api/institutions?limti=5",
+		"/api/institutions/GTEST?foo=bar",
+		"/api/institutions/GTEST/stats?foo=bar",
+		"/api/grants?institutons=GTEST",
+		"/api/grants/due?asof=5000",
+		"/api/grants/0?foo=bar",
+		"/api/grants/0/terms?foo=bar",
+		"/api/activity?foo=bar",
+		"/api/activity/stream?foo=bar",
+		"/api/stats?foo=bar",
+		"/api/indexer?foo=bar",
+	}
+	for _, p := range paths {
+		req := httptest.NewRequest(http.MethodGet, p, nil)
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("%s: status = %d, want 400", p, rec.Code)
+		}
+	}
+}
+
+// TestKnownQueryParamsAccepted asserts the allowlist does not reject the
+// documented parameters for a filtered list endpoint.
+func TestKnownQueryParamsAccepted(t *testing.T) {
+	req := httptest.NewRequest(http.MethodGet, "/api/grants?sponsor=S&institution=I&status=active&limit=10&cursor=c", nil)
+	rec := httptest.NewRecorder()
+	if !allowQueryParams(rec, req, "sponsor", "institution", "status", "limit", "cursor") {
+		t.Fatalf("documented query params rejected: %s", rec.Body.String())
 	}
 }
 
@@ -85,6 +125,96 @@ func newTestServer(t *testing.T) *Server {
 		t.Fatalf("apply: %v", err)
 	}
 	return New(st)
+}
+
+// TestInstitutionGrantsHandler verifies the resource-shaped listing returns
+// only the named institution's grants, in the same envelope and order as
+// /api/grants?institution=..., and that its cursor can be followed.
+func TestInstitutionGrantsHandler(t *testing.T) {
+	srv := newTestServer(t)
+	mux := srv.Routes()
+
+	get := func(target string) (*httptest.ResponseRecorder, struct {
+		Items      []store.Grant `json:"items"`
+		NextCursor string        `json:"next_cursor"`
+		NextURL    string        `json:"next_url"`
+	}) {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, target, nil))
+		var body struct {
+			Items      []store.Grant `json:"items"`
+			NextCursor string        `json:"next_cursor"`
+			NextURL    string        `json:"next_url"`
+		}
+		if rec.Code == http.StatusOK {
+			if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+				t.Fatalf("%s: decode: %v", target, err)
+			}
+		}
+		return rec, body
+	}
+
+	rec, body := get("/api/institutions/GSCHOOL/grants")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if len(body.Items) != 2 {
+		t.Fatalf("items = %d, want 2", len(body.Items))
+	}
+	// Newest first, matching GET /api/grants.
+	if body.Items[0].GrantID != 1 || body.Items[1].GrantID != 0 {
+		t.Errorf("order = [%d %d], want [1 0]", body.Items[0].GrantID, body.Items[1].GrantID)
+	}
+	for _, g := range body.Items {
+		if g.Institution != "GSCHOOL" {
+			t.Errorf("grant %d institution = %q, want GSCHOOL", g.GrantID, g.Institution)
+		}
+	}
+	if body.NextCursor != "" || body.NextURL != "" {
+		t.Errorf("single page returned next_cursor = %q, next_url = %q", body.NextCursor, body.NextURL)
+	}
+
+	// limit=1 pages, and the next_url yields the remaining grant.
+	rec, body = get("/api/institutions/GSCHOOL/grants?limit=1")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("limit=1: status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if len(body.Items) != 1 || body.Items[0].GrantID != 1 {
+		t.Fatalf("limit=1: items = %+v, want grant 1", body.Items)
+	}
+	if body.NextCursor == "" || body.NextURL == "" {
+		t.Fatalf("limit=1: next_cursor = %q, next_url = %q, want both set", body.NextCursor, body.NextURL)
+	}
+	rec, body = get(body.NextURL)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("next page: status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if len(body.Items) != 1 || body.Items[0].GrantID != 0 {
+		t.Fatalf("next page: items = %+v, want grant 0", body.Items)
+	}
+
+	// ?status= filters the same way as /api/grants.
+	rec, body = get("/api/institutions/GSCHOOL/grants?status=disputed")
+	if rec.Code != http.StatusOK || len(body.Items) != 0 {
+		t.Errorf("status=disputed: code = %d, items = %d, want 200 and 0", rec.Code, len(body.Items))
+	}
+
+	// Malformed paging input is a client error before any store query.
+	rec, _ = get("/api/institutions/GSCHOOL/grants?cursor=not-a-cursor")
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("bad cursor: status = %d, want 400", rec.Code)
+	}
+	rec, _ = get("/api/institutions/GSCHOOL/grants?limit=abc")
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("bad limit: status = %d, want 400", rec.Code)
+	}
+
+	// An unknown address is a missing resource, not an institution with no grants.
+	rec, _ = get("/api/institutions/UNKNOWN/grants")
+	if rec.Code != http.StatusNotFound {
+		t.Errorf("unknown institution: status = %d, want 404", rec.Code)
+	}
 }
 
 // TestInstitutionStatsHandler verifies the per-school stats endpoint aggregates

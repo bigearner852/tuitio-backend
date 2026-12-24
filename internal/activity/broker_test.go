@@ -65,6 +65,41 @@ func TestSlowSubscriberDropsOldestNotDeadlock(t *testing.T) {
 	}
 }
 
+// TestCloseClosesExistingSubscribers asserts Close disconnects every current
+// subscriber so a blocked SSE handler's receive unblocks with ok=false,
+// letting it end the stream cleanly during server shutdown.
+func TestCloseClosesExistingSubscribers(t *testing.T) {
+	b := NewBroker(4)
+	ch1, _ := b.Subscribe()
+	ch2, _ := b.Subscribe()
+
+	b.Close()
+
+	if _, ok := <-ch1; ok {
+		t.Fatal("ch1 should be closed after Close")
+	}
+	if _, ok := <-ch2; ok {
+		t.Fatal("ch2 should be closed after Close")
+	}
+	// Closing twice, or publishing after Close, must not panic.
+	b.Close()
+	b.Publish(Event{Event: "x"})
+}
+
+// TestSubscribeAfterCloseReturnsClosedChannel asserts a Subscribe call that
+// races with shutdown gets an already-closed channel instead of one that
+// never receives anything and never unblocks.
+func TestSubscribeAfterCloseReturnsClosedChannel(t *testing.T) {
+	b := NewBroker(4)
+	b.Close()
+
+	ch, cancel := b.Subscribe()
+	defer cancel()
+	if _, ok := <-ch; ok {
+		t.Fatal("channel from post-Close Subscribe should already be closed")
+	}
+}
+
 func TestMultipleSubscribersEachReceive(t *testing.T) {
 	b := NewBroker(4)
 	ch1, c1 := b.Subscribe()

@@ -120,6 +120,22 @@ func TestRecordIndexerProgressSetsLag(t *testing.T) {
 	}
 }
 
+// TestGoRuntimeCollectorsExposed asserts the Go runtime and process
+// collectors are registered on Registry, so goroutine counts and GC stats
+// show up on the same scrape as the app's own gauges.
+func TestGoRuntimeCollectorsExposed(t *testing.T) {
+	body := scrape(t, mustServer(t))
+	for _, want := range []string{
+		"go_goroutines ",
+		"go_memstats_heap_alloc_bytes ",
+		"go_gc_duration_seconds",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("metrics output missing %q\n---\n%s", want, body)
+		}
+	}
+}
+
 // mustServer builds a standalone /metrics server for direct scrape tests.
 func mustServer(t *testing.T) *httptest.Server {
 	t.Helper()

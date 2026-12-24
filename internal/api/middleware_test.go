@@ -40,3 +40,26 @@ func TestRequestIDForwarded(t *testing.T) {
 		t.Fatalf("expected forwarded id upstream-42, got %q", got)
 	}
 }
+
+// TestSecurityHeadersSet asserts the standard hardening headers are present on
+// every response, including a request that 404s before reaching a handler.
+func TestSecurityHeadersSet(t *testing.T) {
+	srv := &Server{store: nil}
+	handler := srv.RoutesWithCORS(nil)
+
+	req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+
+	cases := map[string]string{
+		"X-Content-Type-Options":  "nosniff",
+		"Referrer-Policy":         "no-referrer",
+		"X-Frame-Options":         "DENY",
+		"Content-Security-Policy": "default-src 'none'",
+	}
+	for header, want := range cases {
+		if got := rec.Header().Get(header); got != want {
+			t.Errorf("%s = %q, want %q", header, got, want)
+		}
+	}
+}

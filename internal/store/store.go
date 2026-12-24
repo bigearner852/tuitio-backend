@@ -186,6 +186,38 @@ CREATE INDEX IF NOT EXISTS institutions_registered_idx ON institutions (register
 
 INSERT INTO indexer_state (id, cursor_ledger) VALUES (1, 0)
 ON CONFLICT (id) DO NOTHING;
+
+CREATE TABLE IF NOT EXISTS subscriptions (
+    id          BIGSERIAL PRIMARY KEY,
+    address     TEXT NOT NULL,
+    target_type TEXT NOT NULL CHECK (target_type IN ('grant', 'institution')),
+    target_id   TEXT NOT NULL,
+    channel     TEXT NOT NULL CHECK (channel IN ('webhook', 'sse')),
+    webhook_url TEXT NOT NULL DEFAULT '',
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (address, target_type, target_id, channel, webhook_url)
+);
+CREATE INDEX IF NOT EXISTS subscriptions_address_idx ON subscriptions (address);
+
+CREATE TABLE IF NOT EXISTS notifications (
+    id              BIGSERIAL PRIMARY KEY,
+    subscription_id BIGINT NOT NULL REFERENCES subscriptions(id) ON DELETE CASCADE,
+    event_key       TEXT NOT NULL,
+    ledger          BIGINT NOT NULL,
+    tx_hash         TEXT NOT NULL,
+    contract        TEXT NOT NULL,
+    event           TEXT NOT NULL,
+    payload         JSONB NOT NULL,
+    channel         TEXT NOT NULL,
+    webhook_url     TEXT NOT NULL DEFAULT '',
+    status          TEXT NOT NULL DEFAULT 'pending',
+    attempts        INT NOT NULL DEFAULT 0,
+    last_error      TEXT NOT NULL DEFAULT '',
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    delivered_at    TIMESTAMPTZ,
+    UNIQUE (subscription_id, event_key)
+);
+CREATE INDEX IF NOT EXISTS notifications_pending_idx ON notifications (status, id) WHERE status = 'pending';
 `
 
 // ----- indexer state --------------------------------------------------------
@@ -284,6 +316,9 @@ func (s *Store) Apply(ctx context.Context, events []Applied, cursor int64) error
 	for _, e := range events {
 		if err := applyOne(ctx, tx, e); err != nil {
 			return fmt.Errorf("apply %s ledger %d: %w", e.Event, e.Ledger, err)
+		}
+		if err := enqueueNotifications(ctx, tx, e); err != nil {
+			return fmt.Errorf("queue notifications %s ledger %d: %w", e.Event, e.Ledger, err)
 		}
 	}
 	if _, err := tx.Exec(ctx, `UPDATE indexer_state SET cursor_ledger = $1 WHERE id = 1`, cursor); err != nil {
@@ -390,6 +425,9 @@ type UpsertTerm struct {
 	TermIndex                int
 	Status                   string
 	AttestedAt, ReleaseAfter int64
+	// Institution is optional context carried by the term_attested event so
+	// institution subscriptions match without a lookup when possible.
+	Institution string
 }
 
 type AdvanceTerm struct {
@@ -511,6 +549,17 @@ type Term struct {
 	Status       string `json:"status"`
 	AttestedAt   int64  `json:"attested_at"`
 	ReleaseAfter int64  `json:"release_after"`
+}
+
+type TermDetail struct {
+	GrantID         int64  `json:"grant_id"`
+	TermIndex       int    `json:"term_index"`
+	Amount          int64  `json:"amount"`
+	Status          string `json:"status"`
+	AttestedAt      int64  `json:"attested_at"`
+	DisputeWindow   int64  `json:"dispute_window"`
+	ReleaseAfter    int64  `json:"release_after"`
+	ReleaseEligible bool   `json:"release_eligible"`
 }
 
 // DueTerm is one entry in the settlement queue: a grant whose current term is
@@ -661,6 +710,37 @@ func (s *Store) Terms(ctx context.Context, grantID int64) ([]Term, error) {
 		}
 	}
 	return out, nil
+}
+
+// TermDetail returns one term with its grant amount and whether it is currently
+// eligible for release under the indexed grant, institution, and dispute-window state.
+func (s *Store) TermDetail(ctx context.Context, grantID int64, termIndex int) (TermDetail, error) {
+	var detail TermDetail
+	err := s.pool.QueryRow(ctx, `
+		SELECT g.grant_id, $2, g.term_amount,
+		       COALESCE(t.status, 'pending'),
+		       COALESCE(t.attested_at, 0),
+		       COALESCE(t.release_after, 0),
+		       g.status = 'active'
+		         AND g.next_term = $2
+		         AND COALESCE(t.status = 'attested', false)
+		         AND COALESCE(t.release_after <= floor(extract(epoch FROM now()))::BIGINT, false)
+		         AND COALESCE(i.status = 'verified', false)
+		FROM grants g
+		LEFT JOIN terms t ON t.grant_id = g.grant_id AND t.term_index = $2
+		LEFT JOIN institutions i ON i.address = g.institution
+		WHERE g.grant_id = $1 AND $2 >= 0 AND $2 < g.terms_total`,
+		grantID, termIndex,
+	).Scan(
+		&detail.GrantID, &detail.TermIndex, &detail.Amount,
+		&detail.Status, &detail.AttestedAt, &detail.ReleaseAfter,
+		&detail.ReleaseEligible,
+	)
+	if err != nil {
+		return TermDetail{}, err
+	}
+	detail.DisputeWindow = detail.ReleaseAfter - detail.AttestedAt
+	return detail, nil
 }
 
 // DueTerms returns the settlement queue as of the unix timestamp `now`: each

@@ -5,6 +5,14 @@ import "testing"
 // Fixtures below are real base64 XDR captured from the deployed contracts on
 // Stellar testnet (ledger ~4.57M, 2026-09-08). If the contract event schema
 // ever changes, these tests fail loudly rather than silently mis-indexing.
+const grantCreatedValue = "AAAAEQAAAAEAAAAFAAAADwAAAAtiZW5lZmljaWFyeQAAAAASAAAAAAAAAAAlHzRe2vNbn9Ro9HBSpkJffAv5nM3O7AJI7j2K9N/NiQAAAA8AAAALdGVybV9hbW91bnQAAAAACgAAAAAAAAAAAAAAAB3NZQAAAAAPAAAAC3Rlcm1zX3RvdGFsAAAAAAMAAAADAAAADwAAAAV0b2tlbgAAAAAAABIAAAAB15KLcsJwPM/q9+uf9O9NUEpVqLl5/JtFDqLIQrTRzmEAAAAPAAAADHRvdGFsX2Z1bmRlZAAAAAoAAAAAAAAAAAAAAABZaC8A"
+
+var grantCreatedTopics = []string{
+	"AAAADwAAAA1ncmFudF9jcmVhdGVkAAAA",
+	"AAAABQAAAAAAAAAA",
+	"AAAAEgAAAAAAAAAARi26BFroAGaRbnsXOfvi4RDGdd5hlXyUzNmh4qBYZec=",
+	"AAAAEgAAAAAAAAAAZHN8L22XSBWa9C6N5GJxXm7KRuTOeERAvCT1zGGfxkg=",
+}
 
 func TestDecodeInstitutionVerified(t *testing.T) {
 	const value = "AAAAEQAAAAEAAAABAAAADwAAAAt2ZXJpZmllZF9hdAAAAAAFAAAAAGqgHvs="
@@ -29,14 +37,7 @@ func TestDecodeInstitutionVerified(t *testing.T) {
 }
 
 func TestDecodeGrantCreated(t *testing.T) {
-	const value = "AAAAEQAAAAEAAAAFAAAADwAAAAtiZW5lZmljaWFyeQAAAAASAAAAAAAAAAAlHzRe2vNbn9Ro9HBSpkJffAv5nM3O7AJI7j2K9N/NiQAAAA8AAAALdGVybV9hbW91bnQAAAAACgAAAAAAAAAAAAAAAB3NZQAAAAAPAAAAC3Rlcm1zX3RvdGFsAAAAAAMAAAADAAAADwAAAAV0b2tlbgAAAAAAABIAAAAB15KLcsJwPM/q9+uf9O9NUEpVqLl5/JtFDqLIQrTRzmEAAAAPAAAADHRvdGFsX2Z1bmRlZAAAAAoAAAAAAAAAAAAAAABZaC8A"
-	topics := []string{
-		"AAAADwAAAA1ncmFudF9jcmVhdGVkAAAA",
-		"AAAABQAAAAAAAAAA",
-		"AAAAEgAAAAAAAAAARi26BFroAGaRbnsXOfvi4RDGdd5hlXyUzNmh4qBYZec=",
-		"AAAAEgAAAAAAAAAAZHN8L22XSBWa9C6N5GJxXm7KRuTOeERAvCT1zGGfxkg=",
-	}
-	got, err := Decode(EventGrantCreated, topics, value)
+	got, err := Decode(EventGrantCreated, grantCreatedTopics, grantCreatedValue)
 	if err != nil {
 		t.Fatalf("decode: %v", err)
 	}
@@ -67,6 +68,16 @@ func TestDecodeGrantCreated(t *testing.T) {
 	}
 	if d.TotalFunded != 1500000000 {
 		t.Errorf("total_funded = %d", d.TotalFunded)
+	}
+}
+
+func BenchmarkDecodeGrantCreated(b *testing.B) {
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if _, err := Decode(EventGrantCreated, grantCreatedTopics, grantCreatedValue); err != nil {
+			b.Fatal(err)
+		}
 	}
 }
 

@@ -234,6 +234,7 @@ func decodeEvent(ev rpc.Event) (any, error) {
 		return store.UpsertTerm{
 			GrantID: int64(d.GrantID), TermIndex: int(d.TermIndex), Status: "attested",
 			AttestedAt: int64(d.AttestedAt), ReleaseAfter: int64(d.ReleaseAfter),
+			Institution: d.Institution,
 		}, nil
 	case TermReleased:
 		return store.Composite{

@@ -80,6 +80,23 @@ func openAPIPaths() map[string]any {
 				},
 			},
 		},
+		"/api/institutions/{address}/grants": map[string]any{
+			"get": map[string]any{
+				"summary":     "List the grants of one institution",
+				"operationId": "listInstitutionGrants",
+				"parameters": []map[string]any{
+					pathParam("address", "Stellar account address of the institution"),
+					queryParam("status", "Filter by grant status (e.g. active)"),
+					queryParam("limit", "Page size (default 50, max 200)"),
+					queryParam("cursor", "Opaque cursor from a previous page's next_cursor"),
+				},
+				"responses": map[string]any{
+					"200": responseRef("GrantPage"),
+					"400": errorResponse(),
+					"404": errorResponse(),
+				},
+			},
+		},
 		"/api/grants": map[string]any{
 			"get": map[string]any{
 				"summary":     "List grants, optionally filtered",
@@ -130,6 +147,21 @@ func openAPIPaths() map[string]any {
 				},
 			},
 		},
+		"/api/grants/{id}/terms/{index}": map[string]any{
+			"get": map[string]any{
+				"summary":     "Get one milestone term with release eligibility",
+				"operationId": "getTerm",
+				"parameters": []map[string]any{
+					pathParam("id", "Numeric grant id"),
+					pathParam("index", "Zero-based term index"),
+				},
+				"responses": map[string]any{
+					"200": responseRef("TermDetail"),
+					"400": errorResponse(),
+					"404": errorResponse(),
+				},
+			},
+		},
 		"/api/activity": map[string]any{
 			"get": map[string]any{
 				"summary":     "Recent indexed activity",
@@ -151,6 +183,63 @@ func openAPIPaths() map[string]any {
 							},
 						},
 					},
+					"503": errorResponse(),
+				},
+			},
+		},
+		"/api/subscriptions": map[string]any{
+			"get": map[string]any{
+				"summary":     "List subscriptions, optionally filtered by subscriber address",
+				"operationId": "listSubscriptions",
+				"parameters":  []map[string]any{queryParam("address", "Filter by subscriber Stellar address")},
+				"responses":   map[string]any{"200": responseRef("SubscriptionList")},
+			},
+			"post": map[string]any{
+				"summary":     "Subscribe an address to updates on a grant or institution",
+				"operationId": "createSubscription",
+				"requestBody": map[string]any{
+					"required": true,
+					"content": map[string]any{
+						"application/json": map[string]any{
+							"schema": map[string]any{"$ref": "#/components/schemas/SubscriptionRequest"},
+						},
+					},
+				},
+				"responses": map[string]any{
+					"200": responseRef("Subscription"),
+					"201": responseRef("Subscription"),
+					"400": errorResponse(),
+					"404": errorResponse(),
+				},
+			},
+		},
+		"/api/subscriptions/{id}": map[string]any{
+			"delete": map[string]any{
+				"summary":     "Unsubscribe by deleting a subscription",
+				"operationId": "deleteSubscription",
+				"parameters":  []map[string]any{pathParam("id", "Numeric subscription id")},
+				"responses": map[string]any{
+					"204": map[string]any{"description": "Subscription deleted"},
+					"400": errorResponse(),
+					"404": errorResponse(),
+				},
+			},
+		},
+		"/api/subscriptions/stream": map[string]any{
+			"get": map[string]any{
+				"summary":     "Server-Sent Events stream of queued notifications for a subscriber",
+				"operationId": "streamSubscriptionNotifications",
+				"parameters":  []map[string]any{queryParam("address", "Subscriber Stellar address")},
+				"responses": map[string]any{
+					"200": map[string]any{
+						"description": "A text/event-stream of notification events",
+						"content": map[string]any{
+							"text/event-stream": map[string]any{
+								"schema": map[string]any{"type": "string"},
+							},
+						},
+					},
+					"400": errorResponse(),
 					"503": errorResponse(),
 				},
 			},
@@ -260,6 +349,14 @@ func openAPISchemas() map[string]any {
 			},
 		},
 		"Grants": arrayOf("Grant"),
+		"GrantPage": map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"items":       arrayOf("Grant"),
+				"next_cursor": str(),
+				"next_url":    str(),
+			},
+		},
 		"DueTerm": map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -289,6 +386,19 @@ func openAPISchemas() map[string]any {
 			},
 		},
 		"Terms": arrayOf("Term"),
+		"TermDetail": map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"grant_id":         integer(),
+				"term_index":       integer(),
+				"amount":           integer(),
+				"status":           str(),
+				"attested_at":      integer(),
+				"dispute_window":   integer(),
+				"release_after":    integer(),
+				"release_eligible": map[string]any{"type": "boolean"},
+			},
+		},
 		"Activity": map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -301,6 +411,54 @@ func openAPISchemas() map[string]any {
 			},
 		},
 		"ActivityList": arrayOf("Activity"),
+		"SubscriptionRequest": map[string]any{
+			"type":     "object",
+			"required": []string{"address", "target_type", "target_id", "channel"},
+			"properties": map[string]any{
+				"address":     str(),
+				"target_type": str(),
+				"target_id":   str(),
+				"channel":     str(),
+				"webhook_url": str(),
+			},
+		},
+		"Subscription": map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"id":          integer(),
+				"address":     str(),
+				"target_type": str(),
+				"target_id":   str(),
+				"channel":     str(),
+				"webhook_url": str(),
+				"created_at":  map[string]any{"type": "string", "format": "date-time"},
+			},
+		},
+		"SubscriptionList": map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"items": arrayOf("Subscription"),
+			},
+		},
+		"Notification": map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"id":              integer(),
+				"subscription_id": integer(),
+				"ledger":          integer(),
+				"tx_hash":         str(),
+				"contract":        str(),
+				"event":           str(),
+				"payload":         map[string]any{},
+				"channel":         str(),
+				"webhook_url":     str(),
+				"status":          str(),
+				"attempts":        integer(),
+				"last_error":      str(),
+				"created_at":      map[string]any{"type": "string", "format": "date-time"},
+				"delivered_at":    nullable("string", "date-time"),
+			},
+		},
 		"Stats": map[string]any{
 			"type": "object",
 			"properties": map[string]any{

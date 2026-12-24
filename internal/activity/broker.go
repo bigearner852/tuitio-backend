@@ -33,6 +33,7 @@ type Broker struct {
 	mu          sync.RWMutex
 	subscribers map[chan Event]struct{}
 	bufSize     int
+	closed      bool
 }
 
 // NewBroker returns a broker that keeps bufSize pending events per subscriber.
@@ -52,8 +53,14 @@ func NewBroker(bufSize int) *Broker {
 // disconnects (for example from r.Context().Done()) so the subscription is
 // reclaimed.
 func (b *Broker) Subscribe() (<-chan Event, func()) {
-	ch := make(chan Event, b.bufSize)
 	b.mu.Lock()
+	if b.closed {
+		b.mu.Unlock()
+		closedCh := make(chan Event)
+		close(closedCh)
+		return closedCh, func() {}
+	}
+	ch := make(chan Event, b.bufSize)
 	b.subscribers[ch] = struct{}{}
 	b.mu.Unlock()
 	cancel := func() {
@@ -91,5 +98,24 @@ func (b *Broker) Publish(ev Event) {
 			default:
 			}
 		}
+	}
+}
+
+// Close disconnects every current subscriber by closing its channel, which
+// makes a blocked SSE handler's receive return immediately with ok=false so
+// it can end the stream and release the connection. It is meant to run on
+// server shutdown so SSE clients are dropped cleanly instead of being cut off
+// mid-write when the process exits. Subsequent Subscribe calls get an
+// already-closed channel, since the broker has nothing left to publish to.
+func (b *Broker) Close() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.closed {
+		return
+	}
+	b.closed = true
+	for ch := range b.subscribers {
+		close(ch)
+		delete(b.subscribers, ch)
 	}
 }
