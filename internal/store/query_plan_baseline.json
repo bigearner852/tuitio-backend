@@ -1,0 +1,5 @@
+{
+  "grant_list": ["grants_sponsor_idx"],
+  "institution_lookup": ["institutions_pkey"],
+  "activity_feed": ["activity_ledger_idx"]
+}

@@ -12,7 +12,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 
 	"github.com/tetedu/tuitio-backend/internal/chain"
 	"github.com/tetedu/tuitio-backend/internal/store"
@@ -169,7 +169,8 @@ func Run(ctx context.Context, esc EscrowSource, reg RegistrySource, repo Repo) (
 	firstPage, err := reg.List(ctx, 0, chain.MaxRegistryPage)
 	switch {
 	case err == nil:
-		log.Printf("reconcile: enumerating institutions via registry list() (max_page=%d)", chain.MaxRegistryPage)
+		slog.Default().InfoContext(ctx, "reconcile enumerating institutions via registry list",
+			"max_page", chain.MaxRegistryPage)
 		institutions = make(map[string]struct{}, len(firstPage))
 		page := firstPage
 		start := uint32(0)
@@ -187,7 +188,8 @@ func Run(ctx context.Context, esc EscrowSource, reg RegistrySource, repo Repo) (
 			}
 		}
 	case isListUnsupported(err):
-		log.Printf("reconcile: registry list() unavailable (%v); using inferred institution addresses", err)
+		slog.Default().InfoContext(ctx, "reconcile registry list unavailable; using inferred institution addresses",
+			"error", err)
 		known, err := repo.Institutions(ctx)
 		if err != nil {
 			return rep, fmt.Errorf("read institutions: %w", err)

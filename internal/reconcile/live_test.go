@@ -31,7 +31,7 @@ func TestLiveReconcileRebuildsFromChain(t *testing.T) {
 		embeddedpostgres.DefaultConfig().Version(embeddedpostgres.V17).
 			RuntimePath(dir).DataPath(dir + "/data").
 			Username("tuitio").Password("tuitio").Database("tuitio").
-			Port(9881).Logger(io.Discard),
+			Port(9890).Logger(io.Discard),
 	)
 	if err := pg.Start(); err != nil {
 		t.Fatalf("embedded postgres: %v", err)
@@ -41,7 +41,7 @@ func TestLiveReconcileRebuildsFromChain(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 
-	st, err := store.Connect(ctx, "postgres://tuitio:tuitio@localhost:9881/tuitio?sslmode=disable")
+	st, err := store.Connect(ctx, "postgres://tuitio:tuitio@localhost:9890/tuitio?sslmode=disable")
 	if err != nil {
 		t.Fatalf("connect: %v", err)
 	}

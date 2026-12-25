@@ -20,7 +20,7 @@ import (
 // seed the cursor directly, so the indexer backfills from that ledger instead
 // of silently starting at the chain tip and skipping history.
 func TestInitCursorBackfillsFromConfiguredLedger(t *testing.T) {
-	st := newInitCursorTestStore(t, 9885)
+	st := newInitCursorTestStore(t, 9887)
 
 	// The RPC must not even be asked for the chain tip when a start ledger is
 	// configured: a non-zero startLedger always wins over a network round-trip.
@@ -46,7 +46,7 @@ func TestInitCursorBackfillsFromConfiguredLedger(t *testing.T) {
 // history requested, the indexer asks the RPC for the chain tip and starts one
 // ledger behind it, rather than requiring a configured ledger to boot at all.
 func TestInitCursorDefaultsToChainTip(t *testing.T) {
-	st := newInitCursorTestStore(t, 9886)
+	st := newInitCursorTestStore(t, 9888)
 
 	rpcSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -70,7 +70,7 @@ func TestInitCursorDefaultsToChainTip(t *testing.T) {
 // the indexer has made progress, a restart must not re-seed the cursor from
 // START_LEDGER and rewind an already-synced read model.
 func TestInitCursorLeavesAdvancedCursorAlone(t *testing.T) {
-	st := newInitCursorTestStore(t, 9887)
+	st := newInitCursorTestStore(t, 9889)
 	if err := st.SetCursor(context.Background(), 4800000); err != nil {
 		t.Fatalf("seed cursor: %v", err)
 	}

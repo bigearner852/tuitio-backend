@@ -39,7 +39,7 @@ func TestLiveIngestion(t *testing.T) {
 	cfg := embeddedpostgres.DefaultConfig().Version(embeddedpostgres.V17).
 		RuntimePath(dir).DataPath(dir + "/data").
 		Username("tuitio").Password("tuitio").Database("tuitio").
-		Port(9877).Logger(nil)
+		Port(9884).Logger(nil)
 	pg := embeddedpostgres.NewDatabase(cfg)
 	if err := pg.Start(); err != nil {
 		t.Fatalf("embedded postgres: %v", err)
@@ -49,7 +49,7 @@ func TestLiveIngestion(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 
-	st, err := store.Connect(ctx, "postgres://tuitio:tuitio@localhost:9877/tuitio?sslmode=disable")
+	st, err := store.Connect(ctx, "postgres://tuitio:tuitio@localhost:9884/tuitio?sslmode=disable")
 	if err != nil {
 		t.Fatalf("connect: %v", err)
 	}

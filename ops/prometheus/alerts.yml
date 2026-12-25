@@ -1,0 +1,42 @@
+groups:
+  - name: tuitio-backend
+    rules:
+      - alert: TuitioIndexerLagOverFiveMinutes
+        expr: tuitio_indexer_last_progress_unix_seconds > 0 and (time() - tuitio_indexer_last_progress_unix_seconds) > 300
+        for: 1m
+        labels:
+          service: tuitio-backend
+          severity: critical
+        annotations:
+          summary: Tuitio indexer has not made progress for over five minutes
+          description: The last successful indexer progress update is more than five minutes old.
+
+      - alert: TuitioHTTPErrorRateAboveOnePercent
+        expr: (sum(rate(tuitio_http_requests_total{code=~"5.."}[5m])) / sum(rate(tuitio_http_requests_total[5m]))) > 0.01 and sum(rate(tuitio_http_requests_total[5m])) > 0
+        for: 5m
+        labels:
+          service: tuitio-backend
+          severity: warning
+        annotations:
+          summary: Tuitio HTTP 5xx error rate is above 1%
+          description: More than 1% of API requests returned a 5xx response over the last five minutes.
+
+      - alert: TuitioDatabasePoolNearlyExhausted
+        expr: tuitio_db_pool_max_connections > 0 and (tuitio_db_pool_acquired_connections / tuitio_db_pool_max_connections) >= 0.9
+        for: 5m
+        labels:
+          service: tuitio-backend
+          severity: critical
+        annotations:
+          summary: Tuitio database connection pool is nearly exhausted
+          description: At least 90% of the configured database connections have been acquired for five minutes.
+
+      - alert: TuitioReadinessProbeFailing
+        expr: probe_success{job="tuitio-readyz"} == 0 or absent_over_time(probe_success{job="tuitio-readyz"}[5m])
+        for: 2m
+        labels:
+          service: tuitio-backend
+          severity: critical
+        annotations:
+          summary: Tuitio /readyz is failing or not being probed
+          description: The external HTTP probe for Tuitio readiness has failed or stopped reporting.

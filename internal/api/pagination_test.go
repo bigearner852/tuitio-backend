@@ -10,6 +10,7 @@ import (
 
 	embeddedpostgres "github.com/fergusstrange/embedded-postgres"
 	"github.com/tetedu/tuitio-backend/internal/store"
+	"github.com/tetedu/tuitio-backend/internal/testfixtures"
 )
 
 // newTestStoreForAPI boots an isolated Postgres so the pagination handlers can
@@ -21,14 +22,14 @@ func newTestStoreForAPI(t *testing.T) *store.Store {
 		RuntimePath(dir).
 		DataPath(dir + "/data").
 		Username("tuitio").Password("tuitio").Database("tuitio").
-		Port(9877).
+		Port(9883).
 		Logger(io.Discard)
 	pg := embeddedpostgres.NewDatabase(cfg)
 	if err := pg.Start(); err != nil {
 		t.Fatalf("start embedded postgres: %v", err)
 	}
 	t.Cleanup(func() { _ = pg.Stop() })
-	st, err := store.Connect(context.Background(), "postgres://tuitio:tuitio@localhost:9877/tuitio?sslmode=disable")
+	st, err := store.Connect(context.Background(), "postgres://tuitio:tuitio@localhost:9883/tuitio?sslmode=disable")
 	if err != nil {
 		t.Fatalf("connect: %v", err)
 	}
@@ -37,36 +38,8 @@ func newTestStoreForAPI(t *testing.T) *store.Store {
 
 func seedPaginationData(t *testing.T, st *store.Store) {
 	t.Helper()
-	ctx := context.Background()
-	for i := 0; i < 5; i++ {
-		r := rune('A' + i)
-		if err := st.Apply(ctx, []store.Applied{{
-			Event: "institution_registered", Ledger: int64(100 + i), TxHash: "txI" + string(r), Contract: "registry",
-			Decoded: store.UpsertInstitution{
-				Address: "INST" + string(r), Payout: "P" + string(r),
-				Name: "Institution " + string(r), Country: "RW", Status: "verified", RegisteredAt: int64(1000 + i),
-			},
-		}}, int64(100+i)); err != nil {
-			t.Fatalf("seed institution %d: %v", i, err)
-		}
-	}
-	for i := 0; i < 5; i++ {
-		r := rune('a' + i)
-		if err := st.Apply(ctx, []store.Applied{{
-			Event: "grant_created", Ledger: int64(200 + i), TxHash: "txG" + string(r), Contract: "escrow",
-			Decoded: store.UpsertGrant{
-				GrantID: int64(i), Sponsor: "SPONSOR", Beneficiary: "STUDENT", Institution: "INSTA",
-				Token: "CTOKEN", TermAmount: 500000000, TermsTotal: 3, CreatedAt: int64(2000 + i),
-			},
-		}}, int64(200+i)); err != nil {
-			t.Fatalf("seed grant %d: %v", i, err)
-		}
-	}
-	for i := 0; i < 5; i++ {
-		r := rune('a' + i)
-		if err := st.RecordActivity(ctx, int64(300+i), "txA"+string(r), "registry", "institution_registered", map[string]any{"n": i}, ""); err != nil {
-			t.Fatalf("seed activity %d: %v", i, err)
-		}
+	if err := testfixtures.Seed(context.Background(), st, testfixtures.Paginated()); err != nil {
+		t.Fatalf("seed pagination fixture: %v", err)
 	}
 }
 

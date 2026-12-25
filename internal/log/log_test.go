@@ -59,6 +59,24 @@ func TestRequestIDInjectedIntoLogLine(t *testing.T) {
 	assertJSON(t, buf.String())
 }
 
+func TestSetDefaultInstallsRequestIDLogger(t *testing.T) {
+	old := Default()
+	defer SetDefault(old)
+
+	var buf bytes.Buffer
+	SetDefault(slog.New(&requestIDHandler{Handler: slog.NewJSONHandler(&buf, nil)}))
+	ctx := WithRequestID(context.Background(), "request-from-global")
+	slog.Default().InfoContext(ctx, "handled")
+
+	var record map[string]any
+	if err := json.Unmarshal(buf.Bytes(), &record); err != nil {
+		t.Fatalf("decode slog default record: %v\n%s", err, buf.String())
+	}
+	if got := record["request_id"]; got != "request-from-global" {
+		t.Fatalf("request_id = %v, want request-from-global", got)
+	}
+}
+
 // TestRequestIDAbsentWhenNotSet asserts lines logged without a request id do
 // not gain a spurious field.
 func TestRequestIDAbsentWhenNotSet(t *testing.T) {
@@ -70,8 +88,8 @@ func TestRequestIDAbsentWhenNotSet(t *testing.T) {
 	}
 }
 
-// TestNewSelectsJSON asserts LOG_FORMAT=json yields JSON output, while a
-// non-json value yields text.
+// TestNewSelectsJSON asserts JSON is the default and LOG_FORMAT=text selects
+// human-readable output.
 func TestNewSelectsJSON(t *testing.T) {
 	// JSON handler
 	r, w, err := os.Pipe()
@@ -103,6 +121,15 @@ func TestNewSelectsJSON(t *testing.T) {
 	if strings.Contains(b2.String(), `"msg":`) {
 		t.Fatalf("text handler should not emit JSON: %s", b2.String())
 	}
+
+	r3, w3, _ := os.Pipe()
+	os.Stderr = w3
+	New("").Info("default")
+	w3.Close()
+	os.Stderr = oldStderr
+	var b3 bytes.Buffer
+	io.Copy(&b3, r3)
+	assertJSON(t, b3.String())
 }
 
 // TestParseLevelValues covers all recognised level strings.

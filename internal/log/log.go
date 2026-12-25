@@ -57,20 +57,26 @@ func Level() slog.Level {
 	return levelVar.Level()
 }
 
-// New builds a *slog.Logger from a LOG_FORMAT value. "json" selects the JSON
-// handler; anything else (including empty) selects the human-readable text
-// handler. Every record is run through a handler that injects the request id
-// from the context. The level is controlled by the process-wide levelVar so it
-// can be changed at runtime.
+// New builds a *slog.Logger from a LOG_FORMAT value. "text" selects the
+// human-readable text handler; JSON is the default. Every record is run through
+// a handler that injects the request id from the context. The level is
+// controlled by the process-wide levelVar so it can be changed at runtime.
 func New(format string) *slog.Logger {
 	opts := &slog.HandlerOptions{Level: &levelVar}
 	var h slog.Handler
-	if strings.EqualFold(format, "json") {
-		h = slog.NewJSONHandler(os.Stderr, opts)
-	} else {
+	if strings.EqualFold(strings.TrimSpace(format), "text") {
 		h = slog.NewTextHandler(os.Stderr, opts)
+	} else {
+		h = slog.NewJSONHandler(os.Stderr, opts)
 	}
-	return slog.New(&requestIDHandler{Handler: h})
+	return withRequestIDHandler(slog.New(h).With("service", "tuitio-backend"))
+}
+
+func withRequestIDHandler(l *slog.Logger) *slog.Logger {
+	if _, ok := l.Handler().(*requestIDHandler); ok {
+		return l
+	}
+	return slog.New(&requestIDHandler{Handler: l.Handler()})
 }
 
 // requestIDHandler copies the request id from the context onto every record so
@@ -125,9 +131,11 @@ func Default() *slog.Logger {
 
 // SetDefault replaces the process-wide logger. Used by tests to capture output.
 func SetDefault(l *slog.Logger) {
+	l = withRequestIDHandler(l)
 	defaultMu.Lock()
 	defaultL = l
 	defaultMu.Unlock()
+	slog.SetDefault(l)
 }
 
 // LogConfig emits the startup configuration with secrets redacted. The database
@@ -140,12 +148,14 @@ func LogConfig(ctx context.Context, c config.Config) {
 		"escrow_contract", c.EscrowContract,
 		"start_ledger", c.StartLedger,
 		"poll_seconds", c.PollSeconds,
+		"indexer_enabled", c.IndexerEnabled,
 		"port", c.Port,
 		"host", c.Host,
 		"allowed_origins", len(c.AllowedOrigins),
 		"database_url_set", c.DatabaseURL != "",
 		"db_max_conns", c.DBMaxConns,
 		"db_max_conn_lifetime_seconds", c.DBMaxConnLifetimeSeconds,
+		"admin_identities", len(c.AdminTokens),
 		"log_level", levelVar.Level().String(),
 	)
 }

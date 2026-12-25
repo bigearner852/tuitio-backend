@@ -19,7 +19,8 @@ const defaultCacheMaxAge = 5
 //
 // /healthz and /api/indexer are deliberately excluded and pinned to
 // no-store: a stale "ok" hides an outage, and a stale lag number hides a
-// stalled indexer.
+// stalled indexer. /api/admin/ is excluded too, because its responses are
+// authenticated and must never land in a shared cache.
 type cacheMiddleware struct {
 	maxAge int
 	next   http.Handler
@@ -32,6 +33,12 @@ func newCacheMiddleware(maxAge int, next http.Handler) *cacheMiddleware {
 // bodyRecorder captures the status and body so the body can be hashed for
 // the ETag before anything is committed to the client. Headers set by the
 // wrapped handler land on the real response through the embedded writer.
+//
+// It is deliberately NOT built on httpx.ResponseWriter and does not forward
+// Flush, Hijack or ReadFrom: buffering the whole body for hashing is the whole
+// point, and forwarding those would either flush partial data to the client
+// (defeating the ETag) or bypass the recorder. Streaming routes are passed
+// through untouched by cacheMiddleware above instead of reaching here.
 type bodyRecorder struct {
 	http.ResponseWriter
 	body   []byte
@@ -53,12 +60,16 @@ func (r *bodyRecorder) Write(b []byte) (int, error) {
 }
 
 func (m *cacheMiddleware) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// Match path rules against the unversioned form so /api/v1/indexer and
+	// /api/v1/activity/stream get the same no-store and stream handling as
+	// the legacy /api/* alias.
+	endpoint := unversionedAPIPath(r.URL.Path)
 	switch {
-	case r.URL.Path == "/healthz" || r.URL.Path == "/api/indexer":
+	case endpoint == "/healthz" || endpoint == "/api/indexer" || strings.HasPrefix(r.URL.Path, "/api/admin/"):
 		w.Header().Set("Cache-Control", "no-store")
 		m.next.ServeHTTP(w, r)
 		return
-	case r.URL.Path == "/api/activity/stream" || r.URL.Path == "/api/subscriptions/stream":
+	case endpoint == "/api/activity/stream" || endpoint == "/api/subscriptions/stream":
 		// A Server-Sent Events response is open-ended and must reach the client
 		// incrementally. bodyRecorder buffers the whole body and never returns
 		// for a stream, and it does not forward Flush, so wrapping it here would

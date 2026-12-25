@@ -148,8 +148,9 @@ func (m *corsMiddleware) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if allowed {
 		w.Header().Set("Access-Control-Allow-Origin", origin)
 		w.Header().Set("Vary", "Origin")
-		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
+		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
 		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-Request-Id")
+		w.Header().Set("Access-Control-Expose-Headers", "X-Request-Id")
 		w.Header().Set("Access-Control-Max-Age", "86400")
 		if reqHeaders := strings.TrimSpace(r.Header.Get("Access-Control-Request-Headers")); reqHeaders != "" {
 			w.Header().Set("Access-Control-Allow-Headers", reqHeaders)
@@ -167,15 +168,15 @@ func (m *corsMiddleware) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusForbidden)
 			return
 		}
-		w.WriteHeader(http.StatusNoContent)
+		writeError(w, http.StatusForbidden, "origin not allowed")
 		return
 	}
 	m.next.ServeHTTP(w, r)
 }
 
 // RoutesWithCORS wraps the mux with request-id assignment, structured request
-// logging, CORS handling and short-lived ETag caching for the given allowed
-// origins. The request-id middleware is outermost so the id is on the context
+// logging, CORS handling, gzip compression and short-lived ETag caching for the
+// given allowed origins. The request-id middleware is outermost so the id is on the context
 // for everything inside it. maxAge is optional; when omitted the default of
 // defaultCacheMaxAge seconds applies.
 func (s *Server) RoutesWithCORS(origins []string, maxAge ...int) http.Handler {
@@ -190,8 +191,27 @@ func NewHandler(s *Server, origins []string, maxAge ...int) http.Handler {
 		age = maxAge[0]
 	}
 	var handler http.Handler = newCORSMiddleware(origins, newCacheMiddleware(age, s.Routes()))
+	// Auth sits inside request-id/logging (so a rejected request is still
+	// logged) but outside CORS and the cache, so a conditional request can
+	// never receive a 304 for an endpoint it is not allowed to read.
+	handler = s.AuthMiddleware(handler)
 	handler = s.SecurityHeadersMiddleware(handler)
 	handler = s.LoggingMiddleware(handler)
 	handler = s.RequestIDMiddleware(handler)
 	return handler
+}
+
+type cspHandler struct{ next http.Handler }
+
+func cspMiddleware(next http.Handler) http.Handler { return &cspHandler{next: next} }
+
+func (h *cspHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	policy := "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+	if r.URL.Path == "/openapi.json" {
+		// The JSON document is not rendered; it remains restricted from all
+		// active and framing contexts.
+		policy = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'"
+	}
+	w.Header().Set("Content-Security-Policy", policy)
+	h.next.ServeHTTP(w, r)
 }

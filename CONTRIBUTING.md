@@ -10,10 +10,11 @@ a share of the wave's reward pool.
 Stack: Go 1.26 / Postgres (pgx v5).
 
 ```bash
-go vet ./... && gofmt -l . && go test ./...
+make lint   # golangci-lint: vet, staticcheck, errcheck, gofmt, ...
+make test
 ```
 
-All three checks must pass before a PR is reviewable.
+Both checks must pass before a PR is reviewable.
 
 ## Workflow
 

@@ -10,12 +10,16 @@ import (
 	"net/http"
 	"regexp"
 	"strconv"
+	"strings"
+	"sync"
 	"time"
 )
 
 type Client struct {
-	url  string
-	http *http.Client
+	url           string
+	http          *http.Client
+	credentialsMu sync.RWMutex
+	credentials   []string
 }
 
 func New(url string) *Client {
@@ -23,6 +27,25 @@ func New(url string) *Client {
 		url:  url,
 		http: &http.Client{Timeout: 30 * time.Second},
 	}
+}
+
+func (c *Client) SetHTTPClient(client *http.Client) {
+	c.http = client
+}
+
+func (c *Client) SetCredentials(credentials []string) {
+	c.credentialsMu.Lock()
+	c.credentials = append([]string(nil), credentials...)
+	c.credentialsMu.Unlock()
+}
+
+func (c *Client) credential() string {
+	c.credentialsMu.RLock()
+	defer c.credentialsMu.RUnlock()
+	if len(c.credentials) == 0 {
+		return ""
+	}
+	return c.credentials[0]
 }
 
 type rpcRequest struct {
@@ -129,6 +152,14 @@ func (c *Client) call(ctx context.Context, method string, params rpcParams, out 
 		return fmt.Errorf("build request: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if credential := c.credential(); credential != "" {
+		if strings.HasPrefix(strings.ToLower(credential), "bearer ") ||
+			strings.HasPrefix(strings.ToLower(credential), "basic ") {
+			req.Header.Set("Authorization", credential)
+		} else {
+			req.Header.Set("Authorization", "Bearer "+credential)
+		}
+	}
 
 	resp, err := c.http.Do(req)
 	if err != nil {

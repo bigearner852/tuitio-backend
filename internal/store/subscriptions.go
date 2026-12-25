@@ -67,7 +67,7 @@ type Notification struct {
 // the existing subscription was returned.
 func (s *Store) CreateSubscription(ctx context.Context, sub Subscription) (Subscription, bool, error) {
 	var out Subscription
-	err := s.pool.QueryRow(ctx, `
+	err := s.currentPool().QueryRow(ctx, `
 		INSERT INTO subscriptions (address, target_type, target_id, channel, webhook_url)
 		VALUES ($1, $2, $3, $4, $5)
 		ON CONFLICT (address, target_type, target_id, channel, webhook_url) DO NOTHING
@@ -81,7 +81,7 @@ func (s *Store) CreateSubscription(ctx context.Context, sub Subscription) (Subsc
 		return Subscription{}, false, err
 	}
 
-	err = s.pool.QueryRow(ctx, `
+	err = s.currentPool().QueryRow(ctx, `
 		SELECT id, address, target_type, target_id, channel, webhook_url, created_at
 		FROM subscriptions
 		WHERE address = $1 AND target_type = $2 AND target_id = $3 AND channel = $4 AND webhook_url = $5`,
@@ -96,7 +96,7 @@ func (s *Store) CreateSubscription(ctx context.Context, sub Subscription) (Subsc
 // ListSubscriptions returns subscriptions newest first. When address is
 // non-empty it only returns subscriptions for that address.
 func (s *Store) ListSubscriptions(ctx context.Context, address string) ([]Subscription, error) {
-	rows, err := s.pool.Query(ctx, `
+	rows, err := s.currentPool().Query(ctx, `
 		SELECT id, address, target_type, target_id, channel, webhook_url, created_at
 		FROM subscriptions
 		WHERE ($1 = '' OR address = $1)
@@ -119,7 +119,7 @@ func (s *Store) ListSubscriptions(ctx context.Context, address string) ([]Subscr
 // DeleteSubscription removes a subscription and, by cascade, its queued
 // notifications. The boolean reports whether a row existed.
 func (s *Store) DeleteSubscription(ctx context.Context, id int64) (bool, error) {
-	tag, err := s.pool.Exec(ctx, `DELETE FROM subscriptions WHERE id = $1`, id)
+	tag, err := s.currentPool().Exec(ctx, `DELETE FROM subscriptions WHERE id = $1`, id)
 	if err != nil {
 		return false, err
 	}
@@ -129,7 +129,7 @@ func (s *Store) DeleteSubscription(ctx context.Context, id int64) (bool, error) 
 // PendingWebhookNotifications returns queued webhook notifications awaiting
 // delivery, oldest first.
 func (s *Store) PendingWebhookNotifications(ctx context.Context, limit int) ([]Notification, error) {
-	rows, err := s.pool.Query(ctx, `
+	rows, err := s.currentPool().Query(ctx, `
 		SELECT id, subscription_id, event_key, ledger, tx_hash, contract, event, payload,
 		       channel, webhook_url, status, attempts, last_error, created_at, delivered_at
 		FROM notifications
@@ -146,7 +146,7 @@ func (s *Store) PendingWebhookNotifications(ctx context.Context, limit int) ([]N
 // PendingSSENotifications returns queued SSE notifications for the given
 // subscriber address with id greater than afterID, oldest first.
 func (s *Store) PendingSSENotifications(ctx context.Context, address string, afterID int64, limit int) ([]Notification, error) {
-	rows, err := s.pool.Query(ctx, `
+	rows, err := s.currentPool().Query(ctx, `
 		SELECT n.id, n.subscription_id, n.event_key, n.ledger, n.tx_hash, n.contract, n.event, n.payload,
 		       n.channel, n.webhook_url, n.status, n.attempts, n.last_error, n.created_at, n.delivered_at
 		FROM notifications n
@@ -178,7 +178,7 @@ func scanNotifications(rows pgx.Rows) ([]Notification, error) {
 // MarkNotificationDelivered records a successful delivery and clears any
 // previous error.
 func (s *Store) MarkNotificationDelivered(ctx context.Context, id int64) error {
-	_, err := s.pool.Exec(ctx, `
+	_, err := s.currentPool().Exec(ctx, `
 		UPDATE notifications
 		SET status = 'delivered', delivered_at = now(), attempts = attempts + 1, last_error = ''
 		WHERE id = $1`, id)
@@ -192,7 +192,7 @@ func (s *Store) RecordNotificationFailure(ctx context.Context, id int64, errMsg 
 	if maxAttempts < 1 {
 		maxAttempts = 1
 	}
-	_, err := s.pool.Exec(ctx, `
+	_, err := s.currentPool().Exec(ctx, `
 		UPDATE notifications
 		SET attempts = attempts + 1,
 		    last_error = $2,

@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/stellar/go/strkey"
@@ -17,9 +19,11 @@ import (
 // Reader calls read-only contract functions through the RPC's
 // simulateTransaction, so no key material and no fees are involved.
 type Reader struct {
-	rpcURL string
-	source string
-	http   *http.Client
+	rpcURL        string
+	source        string
+	http          *http.Client
+	credentialsMu sync.RWMutex
+	credentials   []string
 }
 
 // NewReader builds a reader. source is any existing account address; it is
@@ -31,6 +35,23 @@ func NewReader(rpcURL, source string) *Reader {
 		source: source,
 		http:   &http.Client{Timeout: 30 * time.Second},
 	}
+}
+
+func (r *Reader) SetHTTPClient(client *http.Client) { r.http = client }
+
+func (r *Reader) SetCredentials(credentials []string) {
+	r.credentialsMu.Lock()
+	r.credentials = append([]string(nil), credentials...)
+	r.credentialsMu.Unlock()
+}
+
+func (r *Reader) credential() string {
+	r.credentialsMu.RLock()
+	defer r.credentialsMu.RUnlock()
+	if len(r.credentials) == 0 {
+		return ""
+	}
+	return r.credentials[0]
 }
 
 type simulateRequest struct {
@@ -119,6 +140,14 @@ func (r *Reader) Call(ctx context.Context, contractID, fn string, args ...xdr.Sc
 		return zero, err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if credential := r.credential(); credential != "" {
+		if strings.HasPrefix(strings.ToLower(credential), "bearer ") ||
+			strings.HasPrefix(strings.ToLower(credential), "basic ") {
+			req.Header.Set("Authorization", credential)
+		} else {
+			req.Header.Set("Authorization", "Bearer "+credential)
+		}
+	}
 
 	resp, err := r.http.Do(req)
 	if err != nil {

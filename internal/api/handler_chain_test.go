@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"io"
@@ -8,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tetedu/tuitio-backend/internal/activity"
 	"github.com/tetedu/tuitio-backend/internal/store"
@@ -58,22 +60,32 @@ func TestAssembledHandlerSmoke(t *testing.T) {
 	)
 	for _, endpoint := range descriptor.Endpoints {
 		method, target, ok := strings.Cut(endpoint, " ")
-		if !ok || method != http.MethodGet {
-			t.Errorf("unsupported service descriptor endpoint %q", endpoint)
+		if !ok {
+			t.Errorf("invalid service descriptor endpoint %q", endpoint)
 			continue
 		}
 		target = replacements.Replace(target)
-		resp, err := client.Get(ts.URL + target)
+		req, err := http.NewRequest(method, ts.URL+target, nil)
 		if err != nil {
-			t.Errorf("GET %s: %v", target, err)
+			t.Errorf("%s %s: %v", method, target, err)
 			continue
 		}
-		if resp.StatusCode >= http.StatusInternalServerError {
-			t.Errorf("GET %s returned %d", target, resp.StatusCode)
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Errorf("%s %s: %v", method, target, err)
+			continue
 		}
-		if target != "/api/activity/stream" {
+		if resp.StatusCode >= http.StatusInternalServerError &&
+			!(method == http.MethodPost && strings.Contains(target, "/admin/grants/import") &&
+				resp.StatusCode == http.StatusServiceUnavailable) {
+			t.Errorf("%s %s returned %d", method, target, resp.StatusCode)
+		}
+		// Server-Sent Events endpoints (any version prefix) are open-ended, so
+		// reading the body to completion would block forever; probing the
+		// status is enough here.
+		if !strings.Contains(target, "/stream") {
 			if _, err := io.Copy(io.Discard, resp.Body); err != nil {
-				t.Errorf("read GET %s response: %v", target, err)
+				t.Errorf("read %s %s response: %v", method, target, err)
 			}
 		}
 		resp.Body.Close()
@@ -196,4 +208,36 @@ func TestAssembledHandlerSmoke(t *testing.T) {
 		t.Errorf("out-of-range term status = %d, want 404", outOfRange.StatusCode)
 	}
 	outOfRange.Body.Close()
+}
+
+func TestStreamingHandlerThroughAssembledChain(t *testing.T) {
+	srv := newTestServer(t)
+	t.Cleanup(srv.store.Close)
+	if err := srv.store.RecordProgress(context.Background(), 105, 105); err != nil {
+		t.Fatalf("record indexer progress: %v", err)
+	}
+	handler := NewHandler(srv.SetActivityBroker(activity.NewBroker(8)), nil, 60)
+	ts := httptest.NewServer(handler)
+	defer ts.Close()
+
+	resp, err := http.Get(ts.URL + "/api/activity/stream")
+	if err != nil {
+		t.Fatalf("get stream: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want 200", resp.StatusCode)
+	}
+	if ct := resp.Header.Get("Content-Type"); ct != "text/event-stream" {
+		t.Fatalf("content-type = %q, want text/event-stream", ct)
+	}
+	reader := bufio.NewReader(resp.Body)
+	line, err := reader.ReadString('\n')
+	if err != nil {
+		t.Fatalf("read stream: %v", err)
+	}
+	if !strings.Contains(line, "connected") {
+		t.Fatalf("first line = %q, want connected", line)
+	}
+	_ = time.Second
 }

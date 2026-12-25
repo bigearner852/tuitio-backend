@@ -178,6 +178,9 @@ func TestCORSOriginValidation(t *testing.T) {
 			}
 		})
 	}
+	if got := rec.Header().Get("Access-Control-Expose-Headers"); got != "X-Request-Id" {
+		t.Errorf("expose-headers = %q, want X-Request-Id", got)
+	}
 }
 
 // TestCORSPreflightAllowedOrigin checks the complete set of preflight headers
@@ -259,6 +262,12 @@ func TestCORSPreflightWildcardSubdomainAllowed(t *testing.T) {
 	}
 	if got := rec.Header().Get("Access-Control-Allow-Origin"); got != "https://app.example.com" {
 		t.Errorf("allow-origin = %q", got)
+	}
+	if got := rec.Header().Get("Access-Control-Allow-Methods"); got != "GET, POST, DELETE, OPTIONS" {
+		t.Errorf("allow-methods = %q, want POST to be allowed", got)
+	}
+	if got := rec.Header().Get("Access-Control-Allow-Headers"); got != "Content-Type, X-Request-Id" {
+		t.Errorf("allow-headers = %q, want Content-Type and X-Request-Id", got)
 	}
 }
 

@@ -24,6 +24,7 @@ import (
 	"github.com/tetedu/tuitio-backend/internal/notify"
 	"github.com/tetedu/tuitio-backend/internal/rpc"
 	"github.com/tetedu/tuitio-backend/internal/store"
+	"github.com/tetedu/tuitio-backend/internal/webhook"
 )
 
 const (
@@ -74,15 +75,21 @@ func main() {
 	// Backfill from a recent ledger unless told otherwise.
 	startLedger := parseLedger(getenv("START_LEDGER", "0"))
 	ix := indexer.New(rpc.New(rpcURL), st, []string{registry, escrow}, 10*time.Second, startLedger)
+	webhooks := webhook.New(st, webhook.Options{})
+	ix.SetWebhookService(webhooks)
 	go ix.Run(ctx)
+	go webhooks.Run(ctx)
 	go notify.NewDispatcher(st).Run(ctx)
 
 	origins := strings.Split(getenv("ALLOWED_ORIGINS", ""), ",")
 	host := getenv("HOST", "0.0.0.0")
 	srv := &http.Server{
 		Addr:              net.JoinHostPort(host, apiPort),
-		Handler:           api.NewHandler(api.New(st), origins),
+		Handler:           api.NewHandler(api.New(st).WithoutAuth(), origins),
 		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       60 * time.Second,
 	}
 	go func() {
 		slog.Default().Info("devstack api up", "port", apiPort, "postgres_port", defaultPort)

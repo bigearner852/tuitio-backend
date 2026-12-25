@@ -3,7 +3,9 @@ services:
     name: tuitio-backend
     runtime: docker
     plan: free
+    region: oregon
     healthCheckPath: /healthz
+    domains: []
     envVars:
       - key: DATABASE_URL
         fromDatabase:
@@ -16,16 +18,67 @@ services:
       - key: ESCROW_CONTRACT
         value: CDPGTHO2O7LTURTJF7L7ZZZTZCXPNABAPGVRDMBYIJ737R6O3DOPWJ34
       - key: START_LEDGER
-        sync: false
+        value: "0"
+      - key: INDEXER_ENABLED
+        value: "true"
       - key: ALLOWED_ORIGINS
+        value: ""
+      - key: ADMIN_TOKENS
         sync: false
       - key: POLL_SECONDS
         value: "10"
+      - key: RECONCILE_INTERVAL
+        value: "0"
+      - key: CACHE_MAX_AGE
+        value: "5"
+      - key: READINESS_MAX_STALE_SECONDS
+        value: "120"
+      - key: DB_CONNECT_MAX_WAIT_SECONDS
+        value: "60"
+      - key: DB_MAX_CONNS
+        value: "4"
+      - key: DB_MAX_CONN_LIFETIME_SECONDS
+        value: "3600"
+      - key: LOG_FORMAT
+        value: json
+      - key: HOST
+        value: 0.0.0.0
       - key: PORT
         value: "8080"
+
+  - type: web
+    name: tuitio-canary-proxy
+    runtime: docker
+    dockerfilePath: ./Dockerfile.canary-proxy
+    plan: free
+    region: oregon
+    healthCheckPath: /healthz
+    domains: [] # Add custom API hostnames here; traffic enters through this proxy.
+    envVars:
+      - key: STABLE_UPSTREAM_URL
+        fromService:
+          name: tuitio-backend
+          type: web
+          property: hostport
+      - key: CANARY_TRAFFIC_PERCENT
+        value: "5"
+      - key: CANARY_UPSTREAM_URL
+        value: ""
+      - key: CANARY_ERROR_WINDOW
+        value: 5m
+      - key: CANARY_MIN_REQUESTS
+        value: "20"
+      - key: CANARY_ERROR_RATE_TOLERANCE
+        value: "0"
+      - key: PORT
+        value: "8080"
+      - key: LOG_FORMAT
+        value: json
 
 databases:
   - name: tuitio-db
     plan: free
+    region: oregon
+    postgresMajorVersion: "17"
     databaseName: tuitio
     user: tuitio

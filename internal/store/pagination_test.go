@@ -37,6 +37,16 @@ func TestParsePageLimit(t *testing.T) {
 	}
 }
 
+func TestEmptyPageReturnsEmptyItems(t *testing.T) {
+	items, cursor := nextCursorFromOverflow([]int(nil), 50, func(int) string { return "cursor" })
+	if items == nil {
+		t.Fatal("empty page items are nil")
+	}
+	if len(items) != 0 || cursor != "" {
+		t.Fatalf("empty page = %v, %q; want empty items and cursor", items, cursor)
+	}
+}
+
 func TestInstitutionCursorRoundTrip(t *testing.T) {
 	in := Institution{RegisteredAt: 12345, Address: "GABCDEF"}
 	c := encodeInstitutionCursor(in)

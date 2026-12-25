@@ -65,7 +65,7 @@ func TestIndexerRecoversFromRetentionGap(t *testing.T) {
 		embeddedpostgres.DefaultConfig().Version(embeddedpostgres.V17).
 			RuntimePath(dir).DataPath(dir + "/data").
 			Username("tuitio").Password("tuitio").Database("tuitio").
-			Port(9878).Logger(io.Discard),
+			Port(9885).Logger(io.Discard),
 	)
 	if err := pg.Start(); err != nil {
 		t.Fatalf("embedded postgres: %v", err)
@@ -75,7 +75,7 @@ func TestIndexerRecoversFromRetentionGap(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 
-	st, err := store.Connect(ctx, "postgres://tuitio:tuitio@localhost:9878/tuitio?sslmode=disable")
+	st, err := store.Connect(ctx, "postgres://tuitio:tuitio@localhost:9885/tuitio?sslmode=disable")
 	if err != nil {
 		t.Fatalf("connect: %v", err)
 	}
@@ -127,7 +127,7 @@ func TestIndexerDoesNotSpinOnRepeatedRangeErrors(t *testing.T) {
 		embeddedpostgres.DefaultConfig().Version(embeddedpostgres.V17).
 			RuntimePath(dir).DataPath(dir + "/data").
 			Username("tuitio").Password("tuitio").Database("tuitio").
-			Port(9879).Logger(io.Discard),
+			Port(9886).Logger(io.Discard),
 	)
 	if err := pg.Start(); err != nil {
 		t.Fatalf("embedded postgres: %v", err)
@@ -136,7 +136,7 @@ func TestIndexerDoesNotSpinOnRepeatedRangeErrors(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	st, err := store.Connect(ctx, "postgres://tuitio:tuitio@localhost:9879/tuitio?sslmode=disable")
+	st, err := store.Connect(ctx, "postgres://tuitio:tuitio@localhost:9886/tuitio?sslmode=disable")
 	if err != nil {
 		t.Fatalf("connect: %v", err)
 	}

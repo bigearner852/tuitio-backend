@@ -69,7 +69,9 @@ func DecodeInstitutionCursor(s string) (int64, string, error) {
 	if err != nil {
 		return 0, "", err
 	}
-	parts := strings.SplitN(payload, ".", 2)
+	// Neither field can contain the separator (addresses are base32 strkeys),
+	// so any other field count means a corrupted or forged cursor.
+	parts := strings.Split(payload, ".")
 	if len(parts) != 2 {
 		return 0, "", fmt.Errorf("invalid cursor")
 	}
@@ -123,6 +125,9 @@ func DecodeActivityCursor(s string) (int64, time.Time, error) {
 // row (rows[limit]) is dropped — the cursor must point at the boundary the
 // client actually saw, not the hidden lookahead, or a row gets skipped.
 func nextCursorFromOverflow[T any](rows []T, limit int, encode func(T) string) (out []T, next string) {
+	if rows == nil {
+		rows = []T{}
+	}
 	if len(rows) > limit {
 		out = rows[:limit]
 		next = encode(rows[limit-1])
@@ -152,7 +157,7 @@ func (s *Store) InstitutionsPage(ctx context.Context, cursor string, limit int) 
 	query += ` ORDER BY registered_at DESC, address DESC LIMIT $` + strconv.Itoa(len(args)+1)
 	args = append(args, limit+1)
 
-	rows, err := s.pool.Query(ctx, query, args...)
+	rows, err := s.currentPool().Query(ctx, query, args...)
 	if err != nil {
 		return nil, "", err
 	}
@@ -177,26 +182,35 @@ func (s *Store) InstitutionsPage(ctx context.Context, cursor string, limit int) 
 // GrantsPage returns up to limit grants, honoring the same sponsor / institution
 // / status filters as Grants, keyset-paginated on grant_id (newest first).
 func (s *Store) GrantsPage(ctx context.Context, sponsor, institution, status, cursor string, limit int) ([]Grant, string, error) {
-	args := []any{sponsor, institution, status}
+	return s.GrantsPageFiltered(ctx, GrantFilter{Sponsor: sponsor, Institution: institution, Status: status}, cursor, limit)
+}
+
+// GrantsPageFiltered is GrantsPage with every GrantFilter field: sponsor,
+// institution, status, beneficiary and token. A non-empty cursor continues the
+// page after the grant id it encodes.
+func (s *Store) GrantsPageFiltered(ctx context.Context, f GrantFilter, cursor string, limit int) ([]Grant, string, error) {
+	args := []any{f.Sponsor, f.Institution, f.Status, f.Beneficiary, f.Token}
 	query := `
 		SELECT grant_id, sponsor, beneficiary, institution, token, term_amount, terms_total, next_term, status, created_at,
 		       CASE WHEN status = 'active' THEN term_amount * (terms_total - next_term) ELSE 0 END AS locked_amount
 		FROM grants
 		WHERE ($1 = '' OR sponsor = $1)
 		  AND ($2 = '' OR institution = $2)
-		  AND ($3 = '' OR status = $3)`
+		  AND ($3 = '' OR status = $3)
+		  AND ($4 = '' OR beneficiary = $4)
+		  AND ($5 = '' OR token = $5)`
 	if cursor != "" {
 		gid, err := DecodeGrantCursor(cursor)
 		if err != nil {
 			return nil, "", err
 		}
-		query += ` AND grant_id < $4`
+		query += ` AND grant_id < $6`
 		args = append(args, gid)
 	}
 	query += ` ORDER BY grant_id DESC LIMIT $` + strconv.Itoa(len(args)+1)
 	args = append(args, limit+1)
 
-	rows, err := s.pool.Query(ctx, query, args...)
+	rows, err := s.currentPool().Query(ctx, query, args...)
 	if err != nil {
 		return nil, "", err
 	}
@@ -216,6 +230,49 @@ func (s *Store) GrantsPage(ctx context.Context, sponsor, institution, status, cu
 	return items, next, nil
 }
 
+// ----- GrantActivityPage -----------------------------------------------------
+
+// GrantActivityPage returns the audit events of one grant, keyset-paginated on
+// (ledger, seen_at) newest first. Activity rows carry the decoded event payload,
+// so the grant id is read from its GrantID field; the lower-case key is checked
+// too for payloads produced outside the indexer.
+func (s *Store) GrantActivityPage(ctx context.Context, grantID int64, cursor string, limit int) ([]Activity, string, error) {
+	args := []any{strconv.FormatInt(grantID, 10)}
+	query := `
+		SELECT ledger, tx_hash, contract, event, payload, seen_at, event_xdr
+		FROM activity
+		WHERE (payload->>'GrantID' = $1 OR payload->>'grant_id' = $1)`
+	if cursor != "" {
+		ledger, seen, err := DecodeActivityCursor(cursor)
+		if err != nil {
+			return nil, "", err
+		}
+		query += ` AND (ledger, seen_at) < ($2, $3)`
+		args = append(args, ledger, seen)
+	}
+	query += ` ORDER BY ledger DESC, seen_at DESC LIMIT $` + strconv.Itoa(len(args)+1)
+	args = append(args, limit+1)
+
+	rows, err := s.currentPool().Query(ctx, query, args...)
+	if err != nil {
+		return nil, "", err
+	}
+	defer rows.Close()
+	var out []Activity
+	for rows.Next() {
+		var a Activity
+		if err := rows.Scan(&a.Ledger, &a.TxHash, &a.Contract, &a.Event, &a.Payload, &a.SeenAt, &a.EventXDR); err != nil {
+			return nil, "", err
+		}
+		out = append(out, a)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, "", err
+	}
+	items, next := nextCursorFromOverflow(out, limit, encodeActivityCursor)
+	return items, next, nil
+}
+
 // ----- ActivityPage ----------------------------------------------------------
 
 // ActivityPage returns up to limit audit events keyset-paginated on
@@ -223,7 +280,7 @@ func (s *Store) GrantsPage(ctx context.Context, sponsor, institution, status, cu
 // feed no longer returns the whole table in one response.
 func (s *Store) ActivityPage(ctx context.Context, cursor string, limit int) ([]Activity, string, error) {
 	args := []any{}
-	query := `SELECT ledger, tx_hash, contract, event, payload, seen_at FROM activity`
+	query := `SELECT event_id, ledger, ledger_closed_at, tx_hash, contract, event, payload, seen_at FROM activity`
 	if cursor != "" {
 		ledger, seen, err := DecodeActivityCursor(cursor)
 		if err != nil {
@@ -235,7 +292,7 @@ func (s *Store) ActivityPage(ctx context.Context, cursor string, limit int) ([]A
 	query += ` ORDER BY ledger DESC, seen_at DESC LIMIT $` + strconv.Itoa(len(args)+1)
 	args = append(args, limit+1)
 
-	rows, err := s.pool.Query(ctx, query, args...)
+	rows, err := s.currentPool().Query(ctx, query, args...)
 	if err != nil {
 		return nil, "", err
 	}
@@ -243,7 +300,7 @@ func (s *Store) ActivityPage(ctx context.Context, cursor string, limit int) ([]A
 	var out []Activity
 	for rows.Next() {
 		var a Activity
-		if err := rows.Scan(&a.Ledger, &a.TxHash, &a.Contract, &a.Event, &a.Payload, &a.SeenAt); err != nil {
+		if err := rows.Scan(&a.EventID, &a.Ledger, &a.LedgerClosedAt, &a.TxHash, &a.Contract, &a.Event, &a.Payload, &a.SeenAt); err != nil {
 			return nil, "", err
 		}
 		out = append(out, a)

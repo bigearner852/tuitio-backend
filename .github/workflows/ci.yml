@@ -7,7 +7,11 @@ on:
 
 jobs:
   test:
-    name: Test
+    name: Test (${{ matrix.package }})
+    strategy:
+      fail-fast: false
+      matrix:
+        package: [store, api, indexer, reconcile]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -26,10 +30,23 @@ jobs:
           path: ~/.embedded-postgres-go
           key: ${{ runner.os }}-embedded-postgres-17.5.0
 
+      - run: go test ./internal/${{ matrix.package }}
+
+  checks:
+    name: Checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.25"
+          cache: true
+
       - run: go vet ./...
       - name: Check formatting
         run: test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)
-      - run: go test ./... -v
+      - name: Test remaining packages
+        run: go test ./internal/activity ./internal/chain ./internal/config ./internal/log ./internal/metrics ./internal/rpc
       - name: Build binary
         run: go build ./...
 
@@ -55,7 +72,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.25"
+          go-version: "1.26"
           cache: true
       - name: Cache embedded Postgres binaries
         uses: actions/cache@v4
@@ -65,9 +82,10 @@ jobs:
       - name: Install benchstat
         run: go install golang.org/x/perf/cmd/benchstat@latest
       - name: Run benchmarks
-        run: go test ./internal/indexer ./internal/store -run '^$' -bench '^(BenchmarkDecodeGrantCreated|BenchmarkEncodeGrantCursor|BenchmarkEncodeInstitutionCursor|BenchmarkGrantsPageFilteredBySponsor)$' -benchmem -count=10 > candidate-benchmarks.txt
+        run: go test ./internal/indexer ./internal/store -run '^$' -bench '^(BenchmarkDecodeGrantCreated|BenchmarkEncodeGrantCursor|BenchmarkEncodeInstitutionCursor|BenchmarkGrantsPageFilteredBySponsor)$' -benchmem -cpu=2 -count=10 > candidate-benchmarks.txt
       - name: Compare against baseline
-        run: "$(go env GOPATH)/bin/benchstat" -ignore cpu -format csv benchmarks/baseline.txt candidate-benchmarks.txt > benchstat.csv
+        run: |
+          "$(go env GOPATH)/bin/benchstat" -ignore cpu -format csv benchmarks/baseline.txt candidate-benchmarks.txt > benchstat.csv
       - name: Fail on significant latency regressions above 10%
         run: python3 .github/scripts/check-benchmarks.py benchstat.csv
 

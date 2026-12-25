@@ -1,13 +1,20 @@
 # golangci-lint v2 configuration.
 #
-# Runs the standard linters (errcheck, govet, ineffassign, staticcheck,
-# unused) as a CI gate on top of the `go vet` / `gofmt` checks already in CI.
+# Runs the linters below, plus gofmt, as a CI gate (the "Lint" job). Run the
+# same checks locally with `make lint`.
 # Findings in production code are fixed, not suppressed; the exclusions below
 # cover only test-helper cleanup and purely stylistic suggestions.
 version: "2"
 
 linters:
-  default: standard
+  default: none
+  enable:
+    - contextcheck # a function that has a context must pass it on
+    - errcheck
+    - govet
+    - ineffassign
+    - staticcheck
+    - unused
   exclusions:
     generated: lax
     rules:
@@ -23,3 +30,7 @@ linters:
       - linters:
           - staticcheck
         text: "^QF[0-9]"
+
+formatters:
+  enable:
+    - gofmt

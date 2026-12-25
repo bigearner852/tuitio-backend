@@ -10,7 +10,7 @@ import (
 
 // TestOpenAPIServed checks that GET /openapi.json returns a structurally valid
 // OpenAPI 3.1 document. This doubles as the CI spec-validation gate required by
-// issue #16.
+// issue #156.
 func TestOpenAPIServed(t *testing.T) {
 	srv := New(nil)
 	rec := httptest.NewRecorder()
@@ -84,5 +84,51 @@ func TestOpenAPIRoutesMatchMux(t *testing.T) {
 	}
 	if missing > 0 {
 		t.Fatalf("%d registered route(s) missing from OpenAPI spec", missing)
+	}
+}
+
+func TestOpenAPIPaginationResponses(t *testing.T) {
+	doc := openAPISpec()
+	paths, _ := doc["paths"].(map[string]any)
+	schemas, _ := doc["components"].(map[string]any)
+	schemaMap, _ := schemas["schemas"].(map[string]any)
+
+	for path, schemaName := range map[string]string{
+		"/api/institutions": "InstitutionPage",
+		"/api/grants":       "GrantPage",
+		"/api/activity":     "ActivityPage",
+	} {
+		t.Run(path, func(t *testing.T) {
+			pathItem, _ := paths[path].(map[string]any)
+			get, _ := pathItem["get"].(map[string]any)
+
+			parameters, _ := get["parameters"].([]map[string]any)
+			found := map[string]bool{}
+			for _, parameter := range parameters {
+				found[parameter["name"].(string)] = true
+			}
+			for _, name := range []string{"limit", "cursor"} {
+				if !found[name] {
+					t.Errorf("missing %q query parameter", name)
+				}
+			}
+
+			responses, _ := get["responses"].(map[string]any)
+			success, _ := responses["200"].(map[string]any)
+			content, _ := success["content"].(map[string]any)
+			jsonContent, _ := content["application/json"].(map[string]any)
+			ref, _ := jsonContent["schema"].(map[string]any)
+			if ref["$ref"] != "#/components/schemas/"+schemaName {
+				t.Fatalf("200 response schema = %v, want %s", ref["$ref"], schemaName)
+			}
+
+			page, _ := schemaMap[schemaName].(map[string]any)
+			properties, _ := page["properties"].(map[string]any)
+			for _, name := range []string{"items", "next_cursor", "next_url"} {
+				if _, ok := properties[name]; !ok {
+					t.Errorf("%s schema missing %q", schemaName, name)
+				}
+			}
+		})
 	}
 }

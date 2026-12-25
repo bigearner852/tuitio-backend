@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // Testnet contract addresses from .env.example, used in the recorded
@@ -251,5 +252,31 @@ func TestEventsPropagatesTransportError(t *testing.T) {
 
 	if _, _, err := c.Events(context.Background(), 4571234, []string{registry}); err == nil {
 		t.Fatal("expected a transport error, got nil")
+	}
+}
+
+type waitingTransport struct {
+	cancelled chan struct{}
+}
+
+func (t *waitingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	<-req.Context().Done()
+	close(t.cancelled)
+	return nil, req.Context().Err()
+}
+
+func TestSlowRPCResponseHonorsClientTimeout(t *testing.T) {
+	transport := &waitingTransport{cancelled: make(chan struct{})}
+	c := New("https://rpc.example")
+	c.http = &http.Client{Timeout: 30 * time.Millisecond, Transport: transport}
+
+	_, _, err := c.Events(context.Background(), 4571234, []string{registry})
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Events error = %v, want deadline exceeded", err)
+	}
+	select {
+	case <-transport.cancelled:
+	case <-time.After(time.Second):
+		t.Fatal("timed out RPC request did not cancel its transport")
 	}
 }

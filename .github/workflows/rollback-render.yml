@@ -1,0 +1,138 @@
+name: Roll back Render deployment
+
+on:
+  workflow_dispatch:
+    inputs:
+      deploy_id:
+        description: "Optional deactivated Render deploy ID; leave blank for the latest eligible deploy"
+        required: false
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: render-rollback-tuitio-backend
+  cancel-in-progress: false
+
+jobs:
+  rollback:
+    name: Roll back and verify health
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+      RENDER_SERVICE_ID: ${{ vars.RENDER_SERVICE_ID }}
+      RENDER_HEALTHCHECK_URL: ${{ vars.RENDER_HEALTHCHECK_URL }}
+      REQUESTED_DEPLOY_ID: ${{ inputs.deploy_id }}
+    steps:
+      - name: Select previous successful deploy
+        id: target
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          : "${RENDER_API_KEY:?Set the RENDER_API_KEY repository secret}"
+          : "${RENDER_SERVICE_ID:?Set the RENDER_SERVICE_ID repository variable}"
+          : "${RENDER_HEALTHCHECK_URL:?Set the RENDER_HEALTHCHECK_URL repository variable}"
+
+          if [[ ! "$RENDER_SERVICE_ID" =~ ^[A-Za-z0-9_-]+$ ]]; then
+            echo "::error::RENDER_SERVICE_ID contains invalid characters"
+            exit 1
+          fi
+          if [[ "$RENDER_HEALTHCHECK_URL" != https://* ]]; then
+            echo "::error::RENDER_HEALTHCHECK_URL must use HTTPS"
+            exit 1
+          fi
+
+          if [[ -n "$REQUESTED_DEPLOY_ID" ]]; then
+            target_id="$REQUESTED_DEPLOY_ID"
+          else
+            deploys="$(curl --fail --silent --show-error --max-time 15 \
+              --header "Authorization: Bearer $RENDER_API_KEY" \
+              --header "Accept: application/json" \
+              "https://api.render.com/v1/services/$RENDER_SERVICE_ID/deploys?limit=100")"
+            target_id="$(jq -r '[.[] | .deploy | select(.status == "deactivated")] | sort_by(.createdAt // "") | last | .id // empty' <<< "$deploys")"
+          fi
+
+          if [[ -z "$target_id" ]]; then
+            echo "::error::No previous successful Render deploy is available for rollback"
+            exit 1
+          fi
+          if [[ ! "$target_id" =~ ^[A-Za-z0-9_-]+$ ]]; then
+            echo "::error::The requested deploy ID contains invalid characters"
+            exit 1
+          fi
+
+          target="$(curl --fail --silent --show-error --max-time 15 \
+            --header "Authorization: Bearer $RENDER_API_KEY" \
+            --header "Accept: application/json" \
+            "https://api.render.com/v1/services/$RENDER_SERVICE_ID/deploys/$target_id")"
+          target_status="$(jq -er '.status | strings' <<< "$target")"
+          if [[ "$target_status" != "deactivated" ]]; then
+            echo "::error::Rollback target must be a successful deactivated deploy (got $target_status)"
+            exit 1
+          fi
+
+          echo "Selected previous successful deploy: $target_id"
+          echo "deploy_id=$target_id" >> "$GITHUB_OUTPUT"
+
+      - name: Trigger rollback and verify health within 60 seconds
+        shell: bash
+        env:
+          TARGET_DEPLOY_ID: ${{ steps.target.outputs.deploy_id }}
+        run: |
+          set -euo pipefail
+
+          payload="$(jq -n --arg deployId "$TARGET_DEPLOY_ID" '{deployId: $deployId}')"
+          rollback="$(curl --fail --silent --show-error --max-time 15 \
+            --request POST \
+            --header "Authorization: Bearer $RENDER_API_KEY" \
+            --header "Accept: application/json" \
+            --header "Content-Type: application/json" \
+            --data "$payload" \
+            "https://api.render.com/v1/services/$RENDER_SERVICE_ID/rollback")"
+          rollback_id="$(jq -er '.id | strings' <<< "$rollback")"
+          echo "Render rollback deploy started: $rollback_id"
+
+          deadline=$((SECONDS + 60))
+          while (( SECONDS < deadline )); do
+            remaining=$((deadline - SECONDS))
+            if (( remaining < 1 )); then
+              break
+            fi
+
+            if deployment="$(curl --fail --silent --show-error --max-time "$remaining" \
+              --header "Authorization: Bearer $RENDER_API_KEY" \
+              --header "Accept: application/json" \
+              "https://api.render.com/v1/services/$RENDER_SERVICE_ID/deploys/$rollback_id")"; then
+              status="$(jq -er '.status | strings' <<< "$deployment")"
+              case "$status" in
+                live)
+                  remaining=$((deadline - SECONDS))
+                  if (( remaining > 0 )); then
+                    if health_status="$(curl --silent --show-error --output /dev/null \
+                      --write-out '%{http_code}' --max-time "$remaining" \
+                      "$RENDER_HEALTHCHECK_URL")" && [[ "$health_status" == "200" ]]; then
+                      echo "Rollback deploy is live and health check returned HTTP 200."
+                      exit 0
+                    fi
+                    echo "::warning::Rollback is live, but health check has not returned HTTP 200 yet."
+                  fi
+                  ;;
+                build_failed|update_failed|pre_deploy_failed|canceled)
+                  echo "::error::Render rollback deploy ended with status $status"
+                  exit 1
+                  ;;
+                *)
+                  echo "Rollback deploy status: $status"
+                  ;;
+              esac
+            else
+              echo "::warning::Could not retrieve rollback deploy status; retrying."
+            fi
+            sleep 3
+          done
+
+          echo "::error::Rollback and health verification did not complete within 60 seconds. Check the Render dashboard."
+          exit 1

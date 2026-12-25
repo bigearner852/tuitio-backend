@@ -1,0 +1,196 @@
+name: Client SDKs
+
+on:
+  pull_request:
+    paths:
+      - "internal/api/**"
+      - "sdk/**"
+      - "README.md"
+      - ".github/workflows/sdk.yml"
+  push:
+    branches: [main]
+    paths:
+      - "internal/api/**"
+      - "sdk/**"
+      - "README.md"
+      - ".github/workflows/sdk.yml"
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  generate:
+    name: Generate and verify SDKs
+    runs-on: ubuntu-latest
+    outputs:
+      sdk_version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.25"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Fetch published OpenAPI spec
+        env:
+          OPENAPI_SPEC_URL: ${{ vars.OPENAPI_SPEC_URL || 'https://tuitio-backend-tbke.onrender.com/openapi.json' }}
+        run: |
+          curl --fail --silent --show-error \
+            --connect-timeout 15 --max-time 180 \
+            --retry 5 --retry-delay 10 --retry-all-errors \
+            "$OPENAPI_SPEC_URL" -o "$RUNNER_TEMP/openapi.json"
+          python3 - "$RUNNER_TEMP/openapi.json" <<'PY'
+          import json
+          import sys
+
+          with open(sys.argv[1], encoding="utf-8") as spec_file:
+              spec = json.load(spec_file)
+          if spec.get("openapi") != "3.1.0":
+              raise SystemExit(f"expected OpenAPI 3.1.0, got {spec.get('openapi')!r}")
+          PY
+
+      - name: Select SDK version
+        id: version
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          version="${RELEASE_TAG#v}"
+          if [ -z "$RELEASE_TAG" ]; then
+            version="0.0.0-ci"
+          elif ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.-]+)?$'; then
+            echo "Release tag must be a semantic version, optionally prefixed with v: $RELEASE_TAG" >&2
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Generate Go module
+        env:
+          SDK_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          output="$RUNNER_TEMP/tuitio-go-sdk"
+          docker run --rm --user "$(id -u):$(id -g)" \
+            -v "$RUNNER_TEMP:/local" \
+            openapitools/openapi-generator-cli:v7.14.0 generate \
+            -i /local/openapi.json \
+            -g go \
+            -o /local/tuitio-go-sdk \
+            --git-user-id=tetedu \
+            --git-repo-id=tuitio-backend/sdk/go \
+            --additional-properties="packageName=tuitio,packageVersion=$SDK_VERSION,isGoSubmodule=false"
+          cp sdk/README.go.md "$output/README.md"
+          cp LICENSE "$output/LICENSE"
+          cd "$output"
+          go test .
+          go vet .
+
+      - name: Generate and build TypeScript package
+        env:
+          SDK_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          output="$RUNNER_TEMP/tuitio-typescript-sdk"
+          docker run --rm --user "$(id -u):$(id -g)" \
+            -v "$RUNNER_TEMP:/local" \
+            openapitools/openapi-generator-cli:v7.14.0 generate \
+            -i /local/openapi.json \
+            -g typescript-fetch \
+            -o /local/tuitio-typescript-sdk \
+            --additional-properties="npmName=tuitio-backend-sdk,npmVersion=$SDK_VERSION,supportsES6=true,withInterfaces=true"
+          cp sdk/README.typescript.md "$output/README.md"
+          cp LICENSE "$output/LICENSE"
+          cd "$output"
+          npm install --ignore-scripts --no-audit --no-fund
+          npm run build
+          rm -rf node_modules
+          rm -f package-lock.json
+
+      - name: Stage SDK packages
+        run: |
+          mkdir -p "$RUNNER_TEMP/generated"
+          cp -R "$RUNNER_TEMP/tuitio-go-sdk" "$RUNNER_TEMP/generated/go"
+          cp -R "$RUNNER_TEMP/tuitio-typescript-sdk" "$RUNNER_TEMP/generated/typescript"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: generated-sdks
+          path: ${{ runner.temp }}/generated
+          if-no-files-found: error
+
+  publish:
+    name: Publish SDKs
+    if: github.event_name == 'release'
+    needs: generate
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          registry-url: https://registry.npmjs.org
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: generated-sdks
+          path: ${{ runner.temp }}/generated
+
+      - name: Check release requirements
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          SDK_VERSION: ${{ needs.generate.outputs.sdk_version }}
+        run: |
+          if [ -z "$NODE_AUTH_TOKEN" ]; then
+            echo "Configure the NPM_TOKEN repository secret to publish the TypeScript SDK." >&2
+            exit 1
+          fi
+          tag="sdk/go/v$SDK_VERSION"
+          if git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null 2>&1; then
+            echo "Go SDK tag already exists: $tag" >&2
+            exit 1
+          fi
+
+      - name: Publish TypeScript package
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          RELEASE_PRERELEASE: ${{ github.event.release.prerelease }}
+        run: |
+          package="$RUNNER_TEMP/generated/typescript/package.json"
+          node - "$package" <<'JS'
+          const fs = require("node:fs");
+          const file = process.argv[2];
+          const pkg = JSON.parse(fs.readFileSync(file, "utf8"));
+          pkg.description = "Generated TypeScript client for the Tuitio Backend API";
+          pkg.author = "Tuitio maintainers";
+          pkg.license = "Apache-2.0";
+          pkg.repository = {
+            type: "git",
+            url: "https://github.com/tetedu/tuitio-backend.git",
+          };
+          fs.writeFileSync(file, `${JSON.stringify(pkg, null, 2)}\n`);
+          JS
+          publish_args=(--access public --ignore-scripts)
+          if [ "$RELEASE_PRERELEASE" = "true" ]; then
+            publish_args+=(--tag next)
+          fi
+          npm publish "$RUNNER_TEMP/generated/typescript" "${publish_args[@]}"
+
+      - name: Publish Go module tag
+        env:
+          SDK_VERSION: ${{ needs.generate.outputs.sdk_version }}
+        run: |
+          tag="sdk/go/v$SDK_VERSION"
+          mkdir -p sdk
+          cp -R "$RUNNER_TEMP/generated/go" sdk/go
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add sdk/go
+          git commit -m "chore(sdk): publish Go module v$SDK_VERSION"
+          git tag -a "$tag" -m "Tuitio Go SDK v$SDK_VERSION"
+          git push origin "$tag"
