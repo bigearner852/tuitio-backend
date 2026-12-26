@@ -21,7 +21,18 @@ const (
 func (s *Server) Routes() http.Handler {
 	var handler http.Handler = maxRequestBodyMiddleware(s.routesMux())
 	handler = s.requestTimeoutMiddleware(handler)
+	handler = s.rateLimit(handler)
 	return metrics.MetricsMiddleware(handler)
+}
+
+// rateLimit wraps the handler in a per-client token bucket when rate limiting
+// has been enabled via WithRateLimit; otherwise it is a no-op so the default
+// deployment is unthrottled.
+func (s *Server) rateLimit(next http.Handler) http.Handler {
+	if s.rateLimitPerMinute <= 0 {
+		return next
+	}
+	return newRateLimitMiddleware(s.rateLimitPerMinute, s.rateLimitBurst, next)
 }
 
 func (s *Server) requestTimeoutMiddleware(next http.Handler) http.Handler {

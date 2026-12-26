@@ -329,6 +329,20 @@ CREATE TABLE IF NOT EXISTS notification_preferences (
     updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- dead_letters holds events the indexer could not decode, so a contract or
+-- schema change that breaks decoding is visible and inspectable instead of
+-- silently dropped (the previous behaviour: log a warning and skip).
+CREATE TABLE IF NOT EXISTS dead_letters (
+    id        BIGSERIAL PRIMARY KEY,
+    ledger    BIGINT NOT NULL,
+    tx_hash   TEXT NOT NULL,
+    contract  TEXT NOT NULL,
+    raw_event JSONB NOT NULL,
+    error     TEXT NOT NULL,
+    seen_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS dead_letters_ledger_idx ON dead_letters (ledger DESC);
+
 -- Covering indexes for the hot list queries: GrantsPage filters on sponsor,
 -- institution and status (singly or combined) and always orders by grant_id
 -- DESC, so each filter column gets an index with grant_id trailing to serve
@@ -748,6 +762,31 @@ func (s *Store) RecordActivity(ctx context.Context, ledger int64, eventID, txHas
 			ledger_closed_at = COALESCE(activity.ledger_closed_at, EXCLUDED.ledger_closed_at)`,
 		hex.EncodeToString(key[:]), eventID, ledger, closedAtVal, txHash, contract, event, raw, xdrVal)
 	return err
+}
+
+// RecordDeadLetter persists an event that failed to decode, raw payload and
+// decode error included, so a decode regression is inspectable instead of
+// only a log line that scrolls away. rawEvent is marshaled as-is; callers pass
+// the original rpc.Event (or any JSON-able value) so the recorded payload is
+// exactly what the RPC returned.
+func (s *Store) RecordDeadLetter(ctx context.Context, ledger int64, txHash, contract string, rawEvent any, decodeErr string) error {
+	payload, err := json.Marshal(rawEvent)
+	if err != nil {
+		return fmt.Errorf("marshal dead letter payload: %w", err)
+	}
+	_, err = s.currentPool().Exec(ctx, `
+		INSERT INTO dead_letters (ledger, tx_hash, contract, raw_event, error)
+		VALUES ($1, $2, $3, $4, $5)`,
+		ledger, txHash, contract, payload, decodeErr)
+	return err
+}
+
+// DeadLetterCount returns how many events have ever failed to decode, for
+// visibility alongside the Prometheus counter.
+func (s *Store) DeadLetterCount(ctx context.Context) (int64, error) {
+	var n int64
+	err := s.currentPool().QueryRow(ctx, `SELECT COUNT(*) FROM dead_letters`).Scan(&n)
+	return n, err
 }
 
 // ----- read model types ------------------------------------------------------

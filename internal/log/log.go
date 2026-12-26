@@ -69,7 +69,69 @@ func New(format string) *slog.Logger {
 	} else {
 		h = slog.NewJSONHandler(os.Stderr, opts)
 	}
-	return withRequestIDHandler(slog.New(h).With("service", "tuitio-backend"))
+	base := slog.New(&redactingHandler{Handler: h}).With("service", "tuitio-backend")
+	return withRequestIDHandler(base)
+}
+
+// redactingHandler is a final guard against credentials accidentally added to
+// future log records. It removes the configured DATABASE_URL value and masks
+// credentials embedded in PostgreSQL URLs before records reach a handler.
+type redactingHandler struct {
+	slog.Handler
+}
+
+func (h *redactingHandler) Handle(ctx context.Context, r slog.Record) error {
+	r = r.Clone()
+	r.Message = redactString(r.Message)
+
+	attrs := make([]slog.Attr, 0, r.NumAttrs())
+	r.Attrs(func(a slog.Attr) bool {
+		attrs = append(attrs, sanitizeAttr(a))
+		return true
+	})
+	clean := slog.NewRecord(r.Time, r.Level, r.Message, r.PC)
+	clean.AddAttrs(attrs...)
+	return h.Handler.Handle(ctx, clean)
+}
+
+func sanitizeAttr(a slog.Attr) slog.Attr {
+	a.Value = sanitizeValue(a.Value)
+	return a
+}
+
+func sanitizeValue(v slog.Value) slog.Value {
+	switch v.Kind() {
+	case slog.KindString:
+		return slog.StringValue(redactString(v.String()))
+	case slog.KindGroup:
+		attrs := v.Group()
+		for i := range attrs {
+			attrs[i] = sanitizeAttr(attrs[i])
+		}
+		return slog.GroupValue(attrs...)
+	default:
+		return v
+	}
+}
+
+func redactString(s string) string {
+	if databaseURL := os.Getenv("DATABASE_URL"); databaseURL != "" {
+		s = strings.ReplaceAll(s, databaseURL, "[REDACTED]")
+	}
+	const marker = "postgres://"
+	for {
+		start := strings.Index(s, marker)
+		if start < 0 {
+			break
+		}
+		at := strings.Index(s[start+len(marker):], "@")
+		if at < 0 {
+			break
+		}
+		at += start + len(marker)
+		s = s[:start+len(marker)] + "[REDACTED]@" + s[at+1:]
+	}
+	return s
 }
 
 func withRequestIDHandler(l *slog.Logger) *slog.Logger {

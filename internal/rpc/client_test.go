@@ -244,6 +244,32 @@ func TestEventsPropagatesMalformedResponse(t *testing.T) {
 	}
 }
 
+// TestPingReachable asserts Ping succeeds against a responsive RPC endpoint,
+// reusing getLatestLedger's wire format rather than a bespoke probe.
+func TestPingReachable(t *testing.T) {
+	c, f := serveFixture(t, "getLatestLedger.json")
+
+	if err := c.Ping(context.Background()); err != nil {
+		t.Fatalf("Ping: %v", err)
+	}
+	if req := decodeRequest(t, f.lastReq); req.Method != "getLatestLedger" {
+		t.Errorf("method = %q, want getLatestLedger", req.Method)
+	}
+}
+
+// TestPingUnreachable asserts Ping surfaces a transport error distinctly,
+// which is exactly what GET /healthz/rpc reports to callers.
+func TestPingUnreachable(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	url := srv.URL
+	srv.Close() // nothing is listening anymore
+	c := New(url)
+
+	if err := c.Ping(context.Background()); err == nil {
+		t.Fatal("expected an error, got nil")
+	}
+}
+
 func TestEventsPropagatesTransportError(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
 	url := srv.URL

@@ -97,6 +97,16 @@ func openAPIPaths() map[string]any {
 				"responses":   map[string]any{"200": responseRef("Status")},
 			},
 		},
+		"/healthz/rpc": map[string]any{
+			"get": map[string]any{
+				"summary":     "RPC-reachability probe, distinct from the database check in /healthz",
+				"operationId": "getHealthzRpc",
+				"responses": map[string]any{
+					"200": responseRef("Status"),
+					"503": responseRef("Status"),
+				},
+			},
+		},
 		"/readyz": map[string]any{
 			"get": map[string]any{
 				"summary":     "Readiness probe (database reachable, indexer fresh and near the chain tip)",
@@ -216,7 +226,7 @@ func apiPathItems(prefix, opSuffix string, deprecated bool) map[string]any {
 			},
 		},
 	}
-	return map[string]any{
+	paths := map[string]any{
 		prefix + "/institutions": map[string]any{
 			"get": op("listInstitutions", "List all registered institutions", paginationParams(),
 				map[string]any{"200": responseRef("InstitutionPage"), "400": errorResponse()}),
@@ -292,6 +302,7 @@ func apiPathItems(prefix, opSuffix string, deprecated bool) map[string]any {
 				[]map[string]any{
 					queryParam("as_of", "Unix timestamp to evaluate against (default: now)"),
 					queryParam("limit", "Maximum number of entries to return (default 50)"),
+					queryParam("fields", "Comma-separated subset of fields to return on each item"),
 				},
 				map[string]any{
 					"200": responseRef("DueTerms"),
@@ -418,6 +429,16 @@ func apiPathItems(prefix, opSuffix string, deprecated bool) map[string]any {
 			"get": op("getStats", "Aggregate counts across the read model", nil,
 				map[string]any{"200": responseRef("Stats")}),
 		},
+		prefix + "/stats/timeseries": map[string]any{
+			"get": op("getStatsTimeseries", "Per-day released/disputed/refunded term counts over a window",
+				[]map[string]any{integerQueryParam("days", "Number of days to include (1-365, default 30)", map[string]any{
+					"type": "integer", "default": 30, "minimum": 1, "maximum": 365,
+				})},
+				map[string]any{
+					"200": responseRef("StatsTimeseries"),
+					"400": errorResponse(),
+				}),
+		},
 		prefix + "/indexer": map[string]any{
 			"get": op("getIndexerStatus", "Indexer progress and skipped-history report", nil,
 				map[string]any{"200": responseRef("IndexerStatus")}),
@@ -483,6 +504,26 @@ func apiPathItems(prefix, opSuffix string, deprecated bool) map[string]any {
 				}),
 		},
 	}
+	// Rate limiting applies to every documented route, so advertise 429 once
+	// on each operation rather than repeating it in every literal above.
+	for _, item := range paths {
+		pathItem, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		for _, op := range pathItem {
+			operation, ok := op.(map[string]any)
+			if !ok {
+				continue
+			}
+			responses, ok := operation["responses"].(map[string]any)
+			if !ok {
+				continue
+			}
+			responses["429"] = errorResponse()
+		}
+	}
+	return paths
 }
 
 func openAPISchemas() map[string]any {
@@ -759,6 +800,25 @@ func openAPISchemas() map[string]any {
 				"terms_released":     integer(),
 				"terms_disputed":     integer(),
 				"terms_refunded":     integer(),
+			},
+		},
+		"StatsTimeseries": map[string]any{
+			"type":     "object",
+			"required": []string{"days", "series"},
+			"properties": map[string]any{
+				"days": integer(),
+				"series": map[string]any{
+					"type": "array",
+					"items": map[string]any{
+						"type": "object",
+						"properties": map[string]any{
+							"date":     str(),
+							"released": integer(),
+							"disputed": integer(),
+							"refunded": integer(),
+						},
+					},
+				},
 			},
 		},
 		"AdminAudit": map[string]any{

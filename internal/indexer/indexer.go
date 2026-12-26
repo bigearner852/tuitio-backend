@@ -170,6 +170,10 @@ func (ix *Indexer) pollOnce(ctx context.Context) {
 			decoded, err := decodeEvent(ev)
 			if err != nil {
 				slog.Default().WarnContext(ctx, "indexer skipping undecodable event", "ledger", ev.Ledger, "error", err)
+				metrics.IncDecodeFailure()
+				if dlErr := ix.store.RecordDeadLetter(ctx, int64(ev.Ledger), ev.TxHash, ev.ContractID, ev, err.Error()); dlErr != nil {
+					slog.Default().ErrorContext(ctx, "indexer record dead letter", "ledger", ev.Ledger, "error", dlErr)
+				}
 				continue
 			}
 			if decoded == nil {

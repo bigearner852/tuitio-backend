@@ -137,3 +137,35 @@ func TestDecodeDisputeResolved(t *testing.T) {
 		t.Errorf("grant/term = %d/%d", d.GrantID, d.TermIndex)
 	}
 }
+
+func TestDecodeEveryEventRejectsMalformedPayload(t *testing.T) {
+	eventNames := []string{
+		EventInstitutionRegistered,
+		EventInstitutionVerified,
+		EventInstitutionSuspended,
+		EventPayoutUpdated,
+		EventGrantCreated,
+		EventTermAttested,
+		EventTermReleased,
+		EventTermDisputed,
+		EventDisputeResolved,
+		EventTermRefunded,
+		EventGrantCancelled,
+		EventGrantCompleted,
+	}
+
+	for _, name := range eventNames {
+		t.Run(name, func(t *testing.T) {
+			defer func() {
+				if recovered := recover(); recovered != nil {
+					t.Fatalf("Decode panicked for malformed %s payload: %v", name, recovered)
+				}
+			}()
+
+			got, err := Decode(name, []string{"%%%not-base64%%%"}, "%%%not-base64%%%")
+			if err == nil {
+				t.Fatalf("expected malformed payload error, got result %#v", got)
+			}
+		})
+	}
+}

@@ -291,7 +291,16 @@ func mustStr(m map[string]xdr.ScVal, key string) string {
 // Decode parses one RPC event into a typed event. Topics carry the fields the
 // contract marked #[topic]; the value map carries the rest. The any return is
 // nil for informational events the indexer does not act on.
-func Decode(name string, topics []string, valueB64 string) (any, error) {
+func Decode(name string, topics []string, valueB64 string) (decoded any, err error) {
+	// Contract payloads are untrusted RPC input. Keep malformed event data from
+	// escaping as a panic from one of the field helpers.
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			decoded = nil
+			err = fmt.Errorf("event %s: %v", name, recovered)
+		}
+	}()
+
 	v, err := decodeScVal(valueB64)
 	if err != nil {
 		return nil, err

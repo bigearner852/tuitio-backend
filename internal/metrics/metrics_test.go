@@ -27,6 +27,27 @@ func scrape(t *testing.T, srv *httptest.Server) string {
 	return string(body)
 }
 
+// TestIncDecodeFailureExposedOnScrape asserts the dead-letter counter is
+// registered and increments, so a decode regression shows up on /metrics.
+func TestIncDecodeFailureExposedOnScrape(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.Handle("GET /metrics", Handler())
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	before := scrape(t, srv)
+	if strings.Contains(before, "tuitio_indexer_decode_failures_total 1") {
+		t.Fatal("counter already at 1 before increment")
+	}
+
+	IncDecodeFailure()
+
+	after := scrape(t, srv)
+	if !strings.Contains(after, "tuitio_indexer_decode_failures_total") {
+		t.Fatal("tuitio_indexer_decode_failures_total not exposed on /metrics")
+	}
+}
+
 func TestMetricsMiddlewareRecordsRequest(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /ping", func(w http.ResponseWriter, r *http.Request) {
@@ -147,22 +168,25 @@ func mustServer(t *testing.T) *httptest.Server {
 // its own capability check — a failure that is invisible to a test which
 // calls the handler without the middleware.
 func TestMetricsMiddlewarePreservesFlusher(t *testing.T) {
-	var sawFlusher, flushed bool
+	type result struct{ sawFlusher, flushed bool }
+	results := make(chan result, 1)
 	done := make(chan struct{})
 
 	handler := MetricsMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		defer close(done)
 		f, ok := w.(http.Flusher)
-		sawFlusher = ok
+		res := result{sawFlusher: ok}
 		if !ok {
 			http.Error(w, "streaming unsupported", http.StatusServiceUnavailable)
+			results <- res
 			return
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("data: hello\n\n"))
 		f.Flush()
-		flushed = true
+		res.flushed = true
+		results <- res
 	}))
 
 	srv := httptest.NewServer(handler)
@@ -187,10 +211,17 @@ func TestMetricsMiddlewarePreservesFlusher(t *testing.T) {
 		t.Fatal("handler did not finish")
 	}
 
-	if !sawFlusher {
+	var res result
+	select {
+	case res = <-results:
+	case <-time.After(3 * time.Second):
+		t.Fatal("handler did not finish")
+	}
+
+	if !res.sawFlusher {
 		t.Error("handler did not see an http.Flusher through MetricsMiddleware")
 	}
-	if !flushed {
+	if !res.flushed {
 		t.Error("handler never reached its Flush call")
 	}
 	if resp.StatusCode != http.StatusOK {

@@ -23,13 +23,63 @@ import (
 	"github.com/tetedu/tuitio-backend/internal/testfixtures"
 )
 
+// fakeRPC is a minimal rpcPinger for exercising GET /healthz/rpc without a
+// real Soroban RPC endpoint.
+type fakeRPC struct{ err error }
+
+func (f fakeRPC) Ping(ctx context.Context) error { return f.err }
+
+// TestHealthRPCUnconfiguredReports503 asserts the endpoint fails closed when
+// no RPC client was attached, matching how /healthz behaves without a store.
+func TestHealthRPCUnconfiguredReports503(t *testing.T) {
+	srv := &Server{}
+	rec := httptest.NewRecorder()
+	srv.healthRPC(rec, httptest.NewRequest(http.MethodGet, "/healthz/rpc", nil))
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d, want 503", rec.Code)
+	}
+}
+
+// TestHealthRPCReachable asserts a healthy RPC client reports 200, distinct
+// from the database check in /healthz.
+func TestHealthRPCReachable(t *testing.T) {
+	srv := &Server{rpc: fakeRPC{}}
+	rec := httptest.NewRecorder()
+	srv.healthRPC(rec, httptest.NewRequest(http.MethodGet, "/healthz/rpc", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+}
+
+// TestHealthRPCUnreachableReports503 asserts an RPC error — the scenario this
+// issue exists to diagnose — surfaces as 503 with the error visible in the body,
+// without touching the database check at all.
+func TestHealthRPCUnreachableReports503(t *testing.T) {
+	srv := &Server{rpc: fakeRPC{err: errors.New("dial tcp: connection refused")}}
+	rec := httptest.NewRecorder()
+	srv.healthRPC(rec, httptest.NewRequest(http.MethodGet, "/healthz/rpc", nil))
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d, want 503", rec.Code)
+	}
+	var body map[string]string
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode body: %v", err)
+	}
+	if body["status"] != "unreachable" {
+		t.Errorf("status field = %q, want unreachable", body["status"])
+	}
+	if !strings.Contains(body["error"], "connection refused") {
+		t.Errorf("error field = %q, want it to mention the underlying error", body["error"])
+	}
+}
+
 // TestRoutesAreWired verifies every advertised route resolves to a handler
 // rather than a 404 from an unregistered pattern.
 func TestRoutesAreWired(t *testing.T) {
 	srv := &Server{store: nil}
 	mux := srv.routesMux()
 	paths := []string{
-		"/healthz", "/readyz", "/api/institutions", "/api/institutions/GTEST",
+		"/healthz", "/healthz/rpc", "/readyz", "/api/institutions", "/api/institutions/GTEST",
 		"/api/institutions/GTEST/stats",
 		"/api/institutions/GTEST/grants",
 		"/api/grants", "/api/grants/due", "/api/grants/0", "/api/grants/0/terms",
@@ -412,6 +462,85 @@ func TestInstitutionStatsNotFound(t *testing.T) {
 
 	if rec.Code != http.StatusNotFound {
 		t.Errorf("status = %d, want 404", rec.Code)
+	}
+}
+
+// TestAPIGoldenResponseShapes snapshots seeded JSON response bodies so public
+// response shapes are reviewed deliberately rather than drifting silently.
+func TestAPIGoldenResponseShapes(t *testing.T) {
+	srv := newTestServer(t)
+	mux := srv.Routes()
+
+	tests := []struct {
+		name string
+		path string
+		want string
+	}{
+		{
+			name: "health",
+			path: "/healthz",
+			want: `{"status":"ok"}`,
+		},
+		{
+			name: "institutions",
+			path: "/api/institutions",
+			want: `{"items":[{"address":"GSCHOOL","payout":"GSCHOOL","name":"Kigali Technical College","country":"RW","status":"verified","registered_at":1000}],"next_cursor":"","next_url":""}`,
+		},
+		{
+			name: "institution",
+			path: "/api/institutions/GSCHOOL",
+			want: `{"address":"GSCHOOL","payout":"GSCHOOL","name":"Kigali Technical College","country":"RW","status":"verified","registered_at":1000}`,
+		},
+		{
+			name: "institution_stats",
+			path: "/api/institutions/GSCHOOL/stats",
+			want: `{"address":"GSCHOOL","grants_total":2,"terms_released":1,"terms_refunded":0,"total_released":500000000,"dispute_rate":0.5}`,
+		},
+		{
+			name: "grant",
+			path: "/api/grants/0",
+			want: `{"grant_id":0,"sponsor":"GSPONSOR","beneficiary":"GSTUDENT","institution":"GSCHOOL","token":"CTOKEN","term_amount":500000000,"terms_total":3,"next_term":0,"status":"active","created_at":2000,"locked_amount":1500000000}`,
+		},
+		{
+			name: "terms",
+			path: "/api/grants/0/terms",
+			want: `[{"grant_id":0,"term_index":0,"status":"released","attested_at":3000,"release_after":3600},{"grant_id":0,"term_index":1,"status":"pending","attested_at":0,"release_after":0},{"grant_id":0,"term_index":2,"status":"pending","attested_at":0,"release_after":0}]`,
+		},
+		{
+			name: "due_terms",
+			path: "/api/grants/due?as_of=5000",
+			want: `{"items":[],"as_of":5000}`,
+		},
+		{
+			name: "stats",
+			path: "/api/stats",
+			want: `{"institutions_total":1,"institutions_live":1,"grants_total":2,"grants_active":2,"terms_released":1,"terms_disputed":1,"terms_refunded":0}`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, tt.path, nil)
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, req)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+			}
+
+			var got any
+			if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+				t.Fatalf("decode response: %v", err)
+			}
+			var want any
+			if err := json.Unmarshal([]byte(tt.want), &want); err != nil {
+				t.Fatalf("decode golden: %v", err)
+			}
+			gotJSON, _ := json.Marshal(got)
+			wantJSON, _ := json.Marshal(want)
+			if string(gotJSON) != string(wantJSON) {
+				t.Errorf("response mismatch\n got: %s\nwant: %s", gotJSON, wantJSON)
+			}
+		})
 	}
 }
 

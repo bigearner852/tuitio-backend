@@ -2,6 +2,7 @@ package api
 
 import (
 	"log/slog"
+	"math/rand"
 	"net/http"
 	"time"
 
@@ -45,12 +46,19 @@ func (s *Server) SecurityHeadersMiddleware(next http.Handler) http.Handler {
 }
 
 // LoggingMiddleware emits one structured line per request carrying the request
-// id, method, path, status, and duration.
+// id, method, path, status, and duration. Successful requests are sampled at
+// s.accessLogSampleRate to cap log volume under polling load on the free
+// tier; errors (status >= 400) are always logged in full, since those are
+// exactly the lines an operator needs and are rare enough not to matter.
 func (s *Server) LoggingMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		rec := httpx.New(w)
 		next.ServeHTTP(rec, r)
+
+		if rec.Status() < http.StatusBadRequest && !s.sampleLog() {
+			return
+		}
 		slog.Default().InfoContext(r.Context(), "http request",
 			"method", r.Method,
 			"path", r.URL.Path,
@@ -58,4 +66,23 @@ func (s *Server) LoggingMiddleware(next http.Handler) http.Handler {
 			"duration_ms", time.Since(start).Milliseconds(),
 		)
 	})
+}
+
+// sampleLog reports whether a successful request should be logged this time,
+// per s.accessLogSampleRate (1.0 logs every request, the default, so there is
+// no behaviour change unless an operator opts in). s.rand defaults to
+// rand.Float64 and is overridable in tests for deterministic assertions.
+func (s *Server) sampleLog() bool {
+	rate := s.accessLogSampleRate
+	if rate <= 0 {
+		rate = 1
+	}
+	if rate >= 1 {
+		return true
+	}
+	randFloat := s.rand
+	if randFloat == nil {
+		randFloat = rand.Float64
+	}
+	return randFloat() < rate
 }

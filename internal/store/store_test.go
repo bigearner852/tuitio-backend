@@ -349,6 +349,35 @@ func TestIndexerStatusReportsProgressAndGaps(t *testing.T) {
 
 // The chain tip must never move backwards, so a stale reading cannot make a
 // healthy indexer look like it is lagging.
+func TestRecordDeadLetterPersistsAndCounts(t *testing.T) {
+	st := newTestStore(t)
+	ctx := context.Background()
+
+	n, err := st.DeadLetterCount(ctx)
+	if err != nil {
+		t.Fatalf("dead letter count: %v", err)
+	}
+	if n != 0 {
+		t.Fatalf("initial dead letter count = %d, want 0", n)
+	}
+
+	raw := map[string]any{"ledger": 200, "topic": []string{"AAAA"}}
+	if err := st.RecordDeadLetter(ctx, 200, "tx-bad", "escrow", raw, "unmarshal: unexpected type"); err != nil {
+		t.Fatalf("record dead letter: %v", err)
+	}
+	if err := st.RecordDeadLetter(ctx, 201, "tx-bad-2", "registry", raw, "unmarshal: unexpected type"); err != nil {
+		t.Fatalf("record dead letter: %v", err)
+	}
+
+	n, err = st.DeadLetterCount(ctx)
+	if err != nil {
+		t.Fatalf("dead letter count: %v", err)
+	}
+	if n != 2 {
+		t.Fatalf("dead letter count = %d, want 2", n)
+	}
+}
+
 func TestRecordActivityPersistsEventXDR(t *testing.T) {
 	st := newTestStore(t)
 	ctx := context.Background()

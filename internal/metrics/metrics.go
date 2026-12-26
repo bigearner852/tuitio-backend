@@ -75,6 +75,11 @@ var (
 		Buckets: []float64{0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1},
 	}, []string{"route"})
 
+	indexerDecodeFailures = prometheus.NewCounter(prometheus.CounterOpts{
+		Name: "tuitio_indexer_decode_failures_total",
+		Help: "Total number of contract events that failed to decode and were written to the dead-letter table.",
+	})
+
 	eventsAppliedTotal = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "tuitio_indexer_events_applied_total",
 		Help: "Events applied by type.",
@@ -131,6 +136,7 @@ func init() {
 		httpInFlight,
 		httpRequestsTotal,
 		httpRequestDuration,
+		indexerDecodeFailures,
 		eventsAppliedTotal,
 		eventsAppliedByType,
 		rpcErrorsTotal,
@@ -149,6 +155,13 @@ func init() {
 		collectors.NewGoCollector(),
 		collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}),
 	)
+}
+
+// IncDecodeFailure records one event that failed to decode. Call this
+// alongside persisting the event to the dead-letter table, so a spike here
+// always has a corresponding row to inspect.
+func IncDecodeFailure() {
+	indexerDecodeFailures.Inc()
 }
 
 // RecordTLSPinMismatch increments the alertable Stellar RPC pin mismatch

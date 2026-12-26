@@ -182,8 +182,12 @@ func main() {
 	slog.Default().Info("api authentication", "mode", cfg.AuthMode())
 
 	srv := &http.Server{
-		Addr:              net.JoinHostPort(cfg.Host, cfg.Port),
-		Handler:           api.NewHandler(apiServer.SetGrantStateReader(esc), cfg.AllowedOrigins, cfg.CacheMaxAge),
+		Addr: net.JoinHostPort(cfg.Host, cfg.Port),
+		Handler: api.NewHandler(apiServer.
+			SetGrantStateReader(esc).
+			SetRPCClient(client).
+			WithAccessLogSampleRate(cfg.AccessLogSampleRate),
+			cfg.AllowedOrigins, cfg.CacheMaxAge),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      30 * time.Second,

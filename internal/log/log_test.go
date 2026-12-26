@@ -46,6 +46,25 @@ func TestConfigLoggingRedactsSecrets(t *testing.T) {
 	assertJSON(t, out)
 }
 
+func TestRedactingHandlerMasksDatabaseURL(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://user:s3cr3t@db.example:5432/tuitio?sslmode=disable")
+
+	var buf bytes.Buffer
+	reset := captureDefault(t, &buf)
+	l := New("json")
+	l.Info("connect failed", "database_url", os.Getenv("DATABASE_URL"),
+		"error", "dial postgres://user:s3cr3t@db.example:5432/tuitio?sslmode=disable")
+	reset()
+
+	out := buf.String()
+	for _, leak := range []string{"s3cr3t", "postgres://user", "db.example"} {
+		if strings.Contains(out, leak) {
+			t.Fatalf("secret leaked through redacting handler (%q): %s", leak, out)
+		}
+	}
+	assertJSON(t, out)
+}
+
 // TestRequestIDInjectedIntoLogLine asserts the request-id handler copies the id
 // from context onto every record.
 func TestRequestIDInjectedIntoLogLine(t *testing.T) {

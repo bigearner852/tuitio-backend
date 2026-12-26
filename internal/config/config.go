@@ -21,9 +21,10 @@ type Config struct {
 	Host                     string
 	AllowedOrigins           []string
 	CacheMaxAge              int
-	ReadinessMaxStaleSeconds int // how stale the indexer may be and still report ready
-	ReadinessMaxLagLedgers   int // how far the indexer may trail the tip and still report ready; 0 = unchecked
-	DBConnectMaxWaitSeconds  int // how long to retry the initial DB connection on boot
+	ReadinessMaxStaleSeconds int     // how stale the indexer may be and still report ready
+	ReadinessMaxLagLedgers   int     // how far the indexer may trail the tip and still report ready; 0 = unchecked
+	DBConnectMaxWaitSeconds  int     // how long to retry the initial DB connection on boot
+	AccessLogSampleRate      float64 // fraction of successful requests the access log records; errors always log
 	DBMaxConns               int32
 	DBMaxConnLifetimeSeconds int
 	RPCTLSPins               string
@@ -130,6 +131,16 @@ func Load() (Config, error) {
 		return c, fmt.Errorf("DB_CONNECT_MAX_WAIT_SECONDS must be a non-negative integer (seconds)")
 	}
 	c.DBConnectMaxWaitSeconds = dbWait
+
+	// Sampling successful-request access log lines caps log volume under
+	// polling load on the free tier; errors always log in full regardless of
+	// this setting. The default of 1 logs every request, so a deployment that
+	// never sets this env var sees no behaviour change.
+	sampleRate, err := strconv.ParseFloat(getenv("ACCESS_LOG_SAMPLE_RATE", "1"), 64)
+	if err != nil || sampleRate <= 0 || sampleRate > 1 {
+		return c, fmt.Errorf("ACCESS_LOG_SAMPLE_RATE must be a number in (0, 1]")
+	}
+	c.AccessLogSampleRate = sampleRate
 
 	dbMaxConns, err := strconv.Atoi(getenv("DB_MAX_CONNS", "4"))
 	if err != nil || dbMaxConns < 1 {

@@ -192,6 +192,15 @@ func (c *Client) LatestLedger(ctx context.Context) (uint32, error) {
 	return res.Sequence, nil
 }
 
+// Ping reports whether the Soroban RPC endpoint is reachable and answering
+// JSON-RPC calls, independent of whether the database behind the API is up.
+// It reuses getLatestLedger — the cheapest call the client already makes —
+// rather than adding a second RPC method just to probe liveness.
+func (c *Client) Ping(ctx context.Context) error {
+	_, err := c.LatestLedger(ctx)
+	return err
+}
+
 // Events returns contract events for the two Tuitio contracts starting at
 // startLedger. The RPC caps the ledger span per request, so callers page by
 // advancing startLedger past the highest ledger seen.
